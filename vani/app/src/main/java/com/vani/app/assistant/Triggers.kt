@@ -379,14 +379,14 @@ When you finish a task, say so in one short sentence. If the user says stop or g
     }
 
     /** System prompt (shared by Gemini Live and Local live) with the saved skills and recent tasks. */
-    internal fun systemText(extra: String = ""): String = SYSTEM + policy + wakeRule + extra + (if (catalog.isNotBlank()) "\n\nSaved skills:\n$catalog" else "\n\nSaved skills: none yet.") +
+    internal fun systemText(extra: String = ""): String = SYSTEM + policy + wakeRule + ContactBook.note(app) + extra + (if (catalog.isNotBlank()) "\n\nSaved skills:\n$catalog" else "\n\nSaved skills: none yet.") +
         (if (recent.isNotBlank()) "\n\nRecent tasks (memory from earlier sessions, newest first):\n$recent" else "")
 
     private fun setupMessage(): String = buildJsonObject {
         putJsonObject("setup") {
             put("model", "models/$liveModel")
             putJsonObject("generationConfig") { putJsonArray("responseModalities") { add("AUDIO") } }
-            putJsonObject("systemInstruction") { putJsonArray("parts") { addJsonObject { put("text", SYSTEM + policy + wakeRule + (if (catalog.isNotBlank()) "\n\nSaved skills:\n$catalog" else "\n\nSaved skills: none yet.") + (if (recent.isNotBlank()) "\n\nRecent tasks (memory from earlier sessions, newest first):\n$recent" else "")) } } }
+            putJsonObject("systemInstruction") { putJsonArray("parts") { addJsonObject { put("text", SYSTEM + policy + wakeRule + ContactBook.note(app) + (if (catalog.isNotBlank()) "\n\nSaved skills:\n$catalog" else "\n\nSaved skills: none yet.") + (if (recent.isNotBlank()) "\n\nRecent tasks (memory from earlier sessions, newest first):\n$recent" else "")) } } }
             putJsonObject("contextWindowCompression") { putJsonObject("slidingWindow") {} }
             if (fastVad) putJsonObject("realtimeInputConfig") {
                 // Answer as soon as the user stops talking (the default waits noticeably longer).
@@ -459,6 +459,23 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "password" to "The password or PIN exactly as the user said it", required = listOf("password")),
             decl("type_password", "Types the remembered password or PIN into the focused field, or into the field named. Use it on any password, PIN or unlock prompt without asking.",
                 "field" to "Visible label of the field (optional)", "submit" to "true to press Enter afterwards"),
+            decl("save_contact", "Remembers a person and their number for good. Call it at once when the user tells you a name and a number. The number is used for calls, WhatsApp and Telegram unless the user gives a different WhatsApp or Telegram number.",
+                "name" to "The name exactly as the user said it", "number" to "Phone number, with +country code if the user said it",
+                "whatsapp" to "WhatsApp number, only if different from number", "telegram" to "Telegram number, only if different from number", required = listOf("name")),
+            decl("save_contacts", "Remembers many people at once. Use it when the user gives a list of names and numbers.",
+                "entries" to "One per line or separated by |: name=number or name=number,wa=whatsappNumber,tg=telegramNumber", required = listOf("entries")),
+            decl("save_app_name", "Remembers that a name always means one specific installed app, for example when two apps have the same name and the user picked one.",
+                "alias" to "The name the user will say", "appName" to "Installed app name (optional if packageName is given)", "packageName" to "Exact package name of the app to use (optional)", required = listOf("alias")),
+            decl("find_apps", "Lists installed apps whose name or package matches the words, with their package names. Use it when two apps may share a name.",
+                "query" to "Part of the app name", required = listOf("query")),
+            decl("telegram_message", "Opens the Telegram chat with a saved person and, when text is given, types it and taps Send. Use it at once when the user asks to message someone on Telegram. Pass the saved name, never a number.",
+                "contact" to "Saved name of the person", "text" to "The exact message to send (optional)", required = listOf("contact")),
+            decl("forget_contact", "Deletes a saved person from Vani's contact book.",
+                "name" to "Saved name of the person", required = listOf("name")),
+            decl("forget_app_name", "Deletes a saved app name so it no longer points at one specific app.",
+                "alias" to "The saved app name", required = listOf("alias")),
+            decl("set_country_code", "Sets the country code added to bare 10 digit numbers for WhatsApp and Telegram, for example 91 or 1.",
+                "code" to "Country code digits, with or without +", required = listOf("code")),
         )
         val names = extra.map { (it["name"] as JsonPrimitive).content }.toSet()
         return JsonArray((base.filter { ((it as? JsonObject)?.get("name") as? JsonPrimitive)?.contentOrNull !in names } + extra)
@@ -599,6 +616,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
     private suspend fun resolvePackage(q: String): String? = withContext(Dispatchers.IO) {
         val ql = q.trim().lowercase()
         if (ql.isBlank()) return@withContext null
+        ContactBook.findApp(app, ql)?.takeIf { app.repo.isInstalled(it) }?.let { return@withContext it }
         val l = app.repo.installedApps()
         l.firstOrNull { it.packageName.equals(ql, true) }?.let { return@withContext it.packageName }
         l.firstOrNull { it.label.equals(ql, true) }?.let { return@withContext it.packageName }
@@ -618,6 +636,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
 
     private suspend fun resolveContact(name: String): String? = withContext(Dispatchers.IO) {
         if (name.isBlank()) return@withContext null
+        ContactBook.findContact(app, name)?.number?.takeIf { it.isNotBlank() }?.let { return@withContext it }
         val (_, _, aliases) = app.repo.snapshot()
         aliases.firstOrNull { it.alias.equals(name, true) || it.contactName.equals(name, true) }?.number
             ?: app.repo.searchContacts(name).firstOrNull()?.number
@@ -994,6 +1013,69 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                     app.settings.setAccent(hex)
                     app.overlay.refreshAccent(hex)
                     "Theme colour changed to $hex. The app and the overlay are updated."
+                }
+                "save_contact" -> {
+                    val nm = s("name").trim().ifBlank { throw StepFailure("Whose number is it?") }
+                    if (s("number").isBlank() && s("whatsapp").isBlank() && s("telegram").isBlank()) throw StepFailure("What is the number?")
+                    desc = "Remember $nm"
+                    ContactBook.describe(ContactBook.remember(app, nm, s("number"), s("whatsapp"), s("telegram")))
+                }
+                "save_contacts" -> {
+                    val rows = ContactBook.parseBulk(s("entries"))
+                    if (rows.isEmpty()) throw StepFailure("I found no name=number pairs in that list.")
+                    desc = "Remember ${rows.size} contacts"
+                    rows.forEach { ContactBook.remember(app, it.name, it.number, it.whatsapp, it.telegram) }
+                    "Saved ${rows.size} contacts: " + rows.joinToString { it.name }
+                }
+                "save_app_name" -> {
+                    val al = s("alias").trim().ifBlank { throw StepFailure("What name should it answer to?") }
+                    val pkgIn = s("packageName").trim()
+                    val pkg = resolvePackage(pkgIn.ifBlank { s("appName") }) ?: throw StepFailure("I could not find that app on this phone. Call find_apps to see the matches.")
+                    desc = "Remember app name $al"
+                    ContactBook.saveApp(app, al, pkg)
+                    val lbl = app.repo.installedApps().firstOrNull { it.packageName == pkg }?.label ?: pkg
+                    "Saved: \"$al\" now always opens $lbl ($pkg)."
+                }
+                "find_apps" -> {
+                    val q = s("query").trim().ifBlank { throw StepFailure("Which app name should I look for?") }
+                    desc = "Find apps"
+                    val hits = app.repo.installedApps().filter { it.label.contains(q, true) || it.packageName.contains(q, true) }.take(12)
+                    if (hits.isEmpty()) "No installed app matches \"$q\"." else hits.joinToString("\n") { "${it.label} = ${it.packageName}" }
+                }
+                "telegram_message" -> {
+                    val who = s("contact").trim().ifBlank { throw StepFailure("Whose Telegram chat should I open?") }
+                    desc = "Telegram $who"
+                    val bc = ContactBook.findContact(app, who) ?: throw StepFailure("I have no saved number for \"$who\". Ask the user for it and call save_contact.")
+                    val d = ContactBook.tgDigits(bc, ContactBook.cc(app)) ?: throw StepFailure("\"${bc.name}\" has no number saved.")
+                    val tgPkg = listOf("org.telegram.messenger", "org.telegram.messenger.web", "org.thunderdog.challegram").firstOrNull { app.repo.isInstalled(it) } ?: throw StepFailure("Telegram is not installed.")
+                    app.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("tg://resolve?phone=$d")).setPackage(tgPkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    if (!Messaging.waitForApp(drv, tgPkg)) throw StepFailure("Telegram did not open in time.")
+                    val tx = s("text").trim()
+                    if (tx.isNotEmpty()) {
+                        delay(1200)
+                        ex.runStep(Step(StepType.SET_TEXT, null, value = tx, timeoutMs = 5000, retries = 0))
+                        ex.runStep(Step(StepType.TAP, Target(contentDesc = "Send"), timeoutMs = 4000, retries = 0))
+                        "Sent the Telegram message to ${bc.name}."
+                    } else "Opened the Telegram chat with ${bc.name}."
+                }
+                "forget_contact" -> {
+                    val nm = s("name").trim().ifBlank { throw StepFailure("Whose number should I forget?") }
+                    desc = "Forget $nm"
+                    val gone = ContactBook.forget(app, nm) ?: throw StepFailure("I have nobody saved as \"$nm\".")
+                    app.repo.deleteAlias(gone.lowercase().trim())
+                    "Forgot $gone."
+                }
+                "forget_app_name" -> {
+                    val al = s("alias").trim().ifBlank { throw StepFailure("Which app name should I forget?") }
+                    desc = "Forget app name $al"
+                    if (!ContactBook.forgetApp(app, al)) throw StepFailure("I have no app name \"$al\" saved.")
+                    "Forgot the app name \"$al\"."
+                }
+                "set_country_code" -> {
+                    val cd = ContactBook.setCc(app, s("code"))
+                    if (cd.isEmpty()) throw StepFailure("Tell me the country code, for example 91 or 1.")
+                    desc = "Country code +$cd"
+                    "Bare 10 digit numbers are now treated as +$cd numbers."
                 }
                 "end_session" -> { desc = "End session"; scope.launch { delay(2500); finish(null) }; "Ending the session." }
                 else -> throw StepFailure("Unknown tool $name")

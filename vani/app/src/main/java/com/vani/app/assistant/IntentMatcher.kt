@@ -33,6 +33,11 @@ class IntentMatcher(
                 val OPEN_COMPOUND = Regex("\\b(and|then|search|find|check|download|save|play|scroll|tap|click|type|send|book|order|watch|show|read|message|call|go|for|about|from|into)\\b")
                 val VAR_RX = Regex("\\{([^}]+)\\}")
                 val ON_APP = Regex("^(?:on\\s+)?(?:whatsapp|wa)\\s+(?:to\\s+)?", RegexOption.IGNORE_CASE)
+                val DIGIT_SEP = Regex("[\\s\\-]")
+                val SAVE_NUM_A = Regex("""^(?:save|remember|add|store)\s+(?:the\s+)?(?:contact\s+)?(.+?)\s+(?:as|number|is|at)\s+(?:number\s+)?(\+?\d[\d\s\-]{5,17}\d)\s*$""", RegexOption.IGNORE_CASE)
+                val SAVE_NUM_B = Regex("""^(?:save|remember|add|store)\s+(?:the\s+)?(?:number\s+)?(\+?\d[\d\s\-]{5,17}\d)\s+as\s+(?:contact\s+)?(.+)$""", RegexOption.IGNORE_CASE)
+                val SAVE_APP_A = Regex("""^(?:when|whenever|if)\s+i\s+say\s+(.+?)\s*,?\s+(?:open|launch|start)\s+(?:the\s+)?(.+?)(?:\s+app)?\s*$""", RegexOption.IGNORE_CASE)
+                val SAVE_APP_B = Regex("""^(?:remember|save)\s+(.+?)\s+(?:means|as)\s+(?:the\s+)?(.+?)\s+app\s*$""", RegexOption.IGNORE_CASE)
     }
     private val rxCache = java.util.concurrent.ConcurrentHashMap<String, Regex>()
     private fun norm(s: String) = s.lowercase().replace(NON_WORD, " ").replace(SPACES, " ").trim()
@@ -60,6 +65,12 @@ class IntentMatcher(
                 ?: fuzzyPick(who, aliases) { listOf(it.alias, it.contactName) }
             if (hit != null) return LocalIntent.CallContact(hit)
         }
+        // 1b. teaching by voice or typing: "save Mom as 9876543210", "when I say insta open Instagram"
+        val teachRaw = raw.trim().replace(SPACES, " ").replace(rawFillers, "")
+        SAVE_NUM_A.find(teachRaw)?.let { m -> return LocalIntent.Control("save_contact", mapOf("name" to m.groupValues[1].trim(), "number" to m.groupValues[2].replace(DIGIT_SEP, "")), "") }
+        SAVE_NUM_B.find(teachRaw)?.let { m -> return LocalIntent.Control("save_contact", mapOf("name" to m.groupValues[2].trim(), "number" to m.groupValues[1].replace(DIGIT_SEP, "")), "") }
+        SAVE_APP_A.find(teachRaw)?.let { m -> return LocalIntent.Control("save_app_name", mapOf("alias" to m.groupValues[1].trim(), "appName" to m.groupValues[2].trim()), "") }
+        SAVE_APP_B.find(teachRaw)?.let { m -> return LocalIntent.Control("save_app_name", mapOf("alias" to m.groupValues[1].trim(), "appName" to m.groupValues[2].trim()), "") }
         // 2. saved actions: phrase or "<name> [on|in <app>]", extracting {inputs} from the remainder
         var best: Triple<ActionDef, Map<String, String>, Int>? = null
         for (a in actions) {

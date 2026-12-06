@@ -30,6 +30,7 @@ object Messaging {
     suspend fun resolve(app: VaniApp, name: String): Pair<String, String>? = withContext<Pair<String, String>?>(Dispatchers.IO) {
         val q = name.trim()
         if (q.isEmpty()) return@withContext null
+        ContactBook.findContact(app, q)?.let { b -> ContactBook.waDigits(b, ContactBook.cc(app))?.let { return@withContext b.name to it } }
         val (_, _, aliases) = app.repo.snapshot()
         val alias = aliases.firstOrNull { it.alias.equals(q, true) || it.contactName.equals(q, true) }
         // wa.me needs the full international number, so only a saved number that starts with "+" is trusted (same rule as the Controller).

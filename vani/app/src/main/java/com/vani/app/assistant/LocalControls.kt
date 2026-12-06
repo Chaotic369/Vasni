@@ -179,7 +179,7 @@ object LocalControls {
      */
     fun earlyDelayMs(spoken: String, c: LocalIntent.Control): Int? {
         val key = c.args["key"]
-        if (c.tool == "call" || c.tool == "tap_element" || c.tool == "hold_element" || c.tool == "web_search" || c.tool == "open_url") return null
+        if (c.tool.startsWith("save_") || c.tool == "call" || c.tool == "tap_element" || c.tool == "hold_element" || c.tool == "web_search" || c.tool == "open_url") return null
         if (c.tool == "system_action" && key == "say") return null
         val toks = spoken.lowercase().replace(rxNonWord, " ").replace(rxSpaces, " ").trim().split(" ").filter { it.isNotEmpty() && it !in FILLER }
         if (toks.isEmpty()) return null

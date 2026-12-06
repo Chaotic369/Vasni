@@ -79,6 +79,17 @@ class Controller(private val ctx: Context, private val repo: Repo, private val s
                     "global_action" -> stage(m.say.trimEnd('.'), listOf(Step(StepType.GLOBAL, value = m.args["action"], retries = 0)), emptyMap(), null, false)
                     "system_action" -> stage(m.args["key"].orEmpty().replace('_', ' ').replaceFirstChar { it.uppercase() }, listOf(Step(StepType.SYSTEM, value = m.args["key"].orEmpty() + "=" + m.args["value"].orEmpty(), retries = 0)), emptyMap(), null, false)
                     "open_settings" -> stage("Open settings", listOf(Step(StepType.SYSTEM, value = "open_settings=" + m.args["page"].orEmpty(), retries = 0)), emptyMap(), null, false)
+                    "save_contact" -> {
+                        val sc = ContactBook.save(ctx, m.args["name"].orEmpty(), m.args["number"].orEmpty(), "", "")
+                        if (sc.number.isNotBlank()) repo.saveAlias(ContactAlias(sc.name, sc.name, sc.number))
+                        set { it.copy(status = "Saved ${sc.name}", error = null) }
+                    }
+                    "save_app_name" -> {
+                        val al = m.args["alias"].orEmpty().trim(); val q = m.args["appName"].orEmpty().trim()
+                        val pk = withContext(Dispatchers.IO) { val l = repo.installedApps(); (l.firstOrNull { it.label.equals(q, true) } ?: l.firstOrNull { it.label.contains(q, true) })?.packageName }
+                        if (pk == null || al.isEmpty()) set { it.copy(status = "Idle", error = "I could not find an app called \u201C$q\u201D.") }
+                        else { ContactBook.saveApp(ctx, al, pk); set { it.copy(status = "\u201C$al\u201D now opens $q", error = null) } }
+                    }
                     else -> askGemini(command, withContext(Dispatchers.IO) { repo.installedApps().map { AppDef(it.packageName, it.label) } }.ifEmpty { apps })
                 }
                 LocalIntent.None -> askGemini(command, withContext(Dispatchers.IO) { repo.installedApps().map { AppDef(it.packageName, it.label) } }.ifEmpty { apps })
@@ -206,7 +217,8 @@ class Controller(private val ctx: Context, private val repo: Repo, private val s
         // The contact name is the longest start of the sentence that matches a contact; the rest is the message.
         for (k in words.size - 1 downTo 1) {
             val name = words.take(k).joinToString(" ")
-            val found = aliases.firstOrNull { it.alias.equals(name, true) || it.contactName.equals(name, true) }
+            val found = ContactBook.findContact(ctx, name)?.let { b -> ContactBook.waDigits(b, ContactBook.cc(ctx))?.let { d -> b.name to d } }
+                ?: aliases.firstOrNull { it.alias.equals(name, true) || it.contactName.equals(name, true) }
                 ?.number?.takeIf { it.trim().startsWith("+") }?.let { name to it.filter(Char::isDigit) }
                 ?: withContext(Dispatchers.IO) { repo.whatsappNumber(name) }
             if (found != null) { hit = found; text = words.drop(k).joinToString(" "); break }
@@ -229,7 +241,8 @@ class Controller(private val ctx: Context, private val repo: Repo, private val s
                 if (pkg == null) { set { it.copy(status = "Idle", error = "WhatsApp is not installed.") }; return }
                 val name = rest.replace(Regex("\\s+(on|in|via|through)\\s+(whatsapp|wa)$", RegexOption.IGNORE_CASE), "")
                     .replace(Regex("^(on\\s+)?(whatsapp|wa)\\s+(to\\s+)?", RegexOption.IGNORE_CASE), "").trim()
-                val found = aliases.firstOrNull { it.alias.equals(name, true) || it.contactName.equals(name, true) }
+                val found = ContactBook.findContact(ctx, name)?.let { b -> ContactBook.waDigits(b, ContactBook.cc(ctx))?.let { d -> b.name to d } }
+                    ?: aliases.firstOrNull { it.alias.equals(name, true) || it.contactName.equals(name, true) }
                     ?.number?.takeIf { it.trim().startsWith("+") }?.let { name to it.filter(Char::isDigit) }
                     ?: withContext(Dispatchers.IO) { repo.whatsappNumber(name) }
                 if (found == null) {

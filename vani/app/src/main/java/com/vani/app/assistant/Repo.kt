@@ -114,11 +114,17 @@ class Repo(private val ctx: Context, private val dao: VaniDao) {
     }
 
     // ---- versioned JSON export / import ----
-    suspend fun exportJson(): String { val (a, ac, al) = snapshot(); return AppJson.encodeToString(ExportBundle(1, a, ac, al)) }
+    suspend fun exportJson(): String {
+        val (a, ac, al) = snapshot()
+        val root = AppJson.parseToJsonElement(AppJson.encodeToString(ExportBundle(1, a, ac, al))) as kotlinx.serialization.json.JsonObject
+        return kotlinx.serialization.json.JsonObject(root + ("contactBook" to AppJson.encodeToJsonElement(Book.serializer(), ContactBook.load(ctx)))).toString()
+    }
 
     /** @return human summary; throws on unsupported version. */
     suspend fun importJson(text: String): String {
-        val b = AppJson.decodeFromString<ExportBundle>(text)
+        val root = AppJson.parseToJsonElement(text) as kotlinx.serialization.json.JsonObject
+        root["contactBook"]?.let { cb -> runCatching { ContactBook.merge(ctx, AppJson.decodeFromJsonElement(Book.serializer(), cb)) } }
+        val b = AppJson.decodeFromString<ExportBundle>(kotlinx.serialization.json.JsonObject(root - "contactBook").toString())
         require(b.version == 1) { "Unsupported export version ${b.version}" }
         b.apps.forEach { addApp(it.packageName, it.label, it.manual) }
         b.actions.forEach { saveAction(it.copy(id = 0)) }
