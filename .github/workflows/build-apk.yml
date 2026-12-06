@@ -1,0 +1,84 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+          validate-wrappers: false
+
+      - name: Locate Android project root
+        run: |
+          MANIFEST=$(find . -maxdepth 6 -path '*/app/src/main/AndroidManifest.xml' -not -path '*/.git/*' | head -n 1)
+          if [ -z "$MANIFEST" ]; then
+            echo "::error::app/src/main/AndroidManifest.xml not found"
+            find . -maxdepth 3 -not -path '*/.git/*' | sort
+            exit 1
+          fi
+          echo "ANDROID_DIR=${MANIFEST%/app/src/main/AndroidManifest.xml}" >> "$GITHUB_ENV"
+
+      - name: Check protected files exist
+        run: |
+          missing=0
+          for f in \
+            app/dev-signing.jks \
+            app/src/main/res/xml/file_paths.xml \
+            app/src/main/java/com/vani/app/selfpatch/PatchEngine.kt \
+            app/src/main/java/com/vani/app/selfpatch/GitHubUpdater.kt \
+            app/src/main/java/com/vani/app/selfpatch/DevPatchActivity.kt \
+            app/src/main/java/com/vani/app/ui/MainActivity.kt; do
+            if [ ! -f "$ANDROID_DIR/$f" ]; then echo "::error::missing $ANDROID_DIR/$f"; missing=1; fi
+          done
+          exit $missing
+
+      - name: Build signed APK (personal flavor)
+        working-directory: ${{ env.ANDROID_DIR }}
+        shell: bash
+        run: |
+          set -o pipefail
+          VC=$(( $(date +%s) / 60 ))
+          echo "VC=$VC" >> "$GITHUB_ENV"
+          gradle assemblePersonalRelease -PverCode=$VC -PverName=1.0.$VC --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: Show compile errors
+        if: failure()
+        working-directory: ${{ env.ANDROID_DIR }}
+        run: |
+          echo "=== COMPILER ERRORS ==="
+          grep -nE "^e: |\[ksp\]|error:|Unresolved|cannot be provided|MissingBinding" build.log | head -80 || true
+
+      - name: Publish release "latest"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=$(find "$ANDROID_DIR/app/build/outputs/apk/personal/release" -name '*.apk' | head -n 1)
+          [ -n "$APK" ] || { echo "::error::APK not found"; exit 1; }
+          cp "$APK" Vani.apk
+          printf 'commit:%s\nversionCode:%s\n' "$GITHUB_SHA" "$VC" > notes.txt
+          gh release delete latest --cleanup-tag --yes || true
+          gh release create latest Vani.apk --target "$GITHUB_SHA" --title "latest" --notes-file notes.txt
