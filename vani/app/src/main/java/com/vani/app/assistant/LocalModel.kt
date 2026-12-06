@@ -8,11 +8,11 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Model files for Local live mode (sherpa-onnx streaming zipformer transducer): encoder, decoder, joiner, tokens.txt.
+ * Model files for Local live mode (Silero VAD + sherpa-onnx NeMo Parakeet TDT-CTC 110M): silero_vad.onnx, model.onnx, tokens.txt.
  * They live in files/sherpa/. They can be imported from Settings (file picker) or bundled in app/src/main/assets/sherpa/.
  */
 object LocalModel {
-    val NAMES = listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")
+    val NAMES = listOf("silero_vad.onnx", "model.onnx", "tokens.txt")
 
     fun dir(c: Context) = File(c.filesDir, "sherpa").apply { mkdirs() }
 
@@ -28,17 +28,16 @@ object LocalModel {
         }
     }
 
-    /** Maps any downloaded file name (e.g. encoder-epoch-99-avg-1.int8.onnx, "tokens (1).txt") to its fixed name. */
-    fun canonical(name: String): String? {
-        val n = name.lowercase()
-        return when {
-            n.endsWith(".onnx") && n.startsWith("encoder") -> "encoder.onnx"
-            n.endsWith(".onnx") && n.startsWith("decoder") -> "decoder.onnx"
-            n.endsWith(".onnx") && n.startsWith("joiner") -> "joiner.onnx"
-            n.endsWith(".txt") && n.contains("tokens") -> "tokens.txt"
-            else -> null
+    /** Maps any downloaded file name (e.g. silero_vad.onnx, model.int8.onnx, "tokens (1).txt") to its fixed name. */
+        fun canonical(name: String): String? {
+            val n = name.lowercase()
+            return when {
+                n.endsWith(".onnx") && n.contains("vad") -> "silero_vad.onnx"
+                n.endsWith(".onnx") && (n.contains("model") || n.contains("parakeet") || n.contains("nemo")) -> "model.onnx"
+                n.endsWith(".txt") && n.contains("tokens") -> "tokens.txt"
+                else -> null
+            }
         }
-    }
 
     fun file(c: Context, canon: String) = File(dir(c), canon)
     fun present(c: Context): Map<String, Long> = NAMES.associateWith { file(c, it).let { f -> if (f.exists()) f.length() else -1L } }
@@ -69,5 +68,5 @@ object LocalModel {
         }
     }
 
-    fun clear(c: Context) { NAMES.forEach { file(c, it).delete() } }
+    fun clear(c: Context) { dir(c).listFiles()?.forEach { it.delete() } }
 }

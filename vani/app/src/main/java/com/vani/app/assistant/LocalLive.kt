@@ -4,7 +4,6 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.media.audiofx.AcousticEchoCanceler
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -21,7 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Local live mode.
- *  - Ears: sherpa-onnx streaming zipformer (on this phone, no network). Endpoint = the "Silence before action" setting.
+ *  - Ears: Silero VAD + sherpa-onnx NeMo Parakeet TDT-CTC 110M (on this phone, no network). Endpoint = the "Silence before action" setting.
  *  - Brain: Gemini text model with the same phone tools as Gemini Live (or, when offline / switched off, saved actions,
  *    "open <app>" and "call <contact>" only).
  *  - Mouth: Android text-to-speech.
@@ -37,8 +36,9 @@ class LocalLive(private val app: VaniApp, private val live: LiveSession) {
 LOCAL VOICE MODE: your words are read aloud by a text-to-speech engine, so reply in one or two short plain sentences: no markdown, lists, emojis or links. The user's words come from an offline speech recogniser: lowercase, no punctuation, sometimes wrong. Work out what they meant, and when you type text into an app write it with normal capitalisation and punctuation. You can call several tools in a row; say one short sentence before a long task, then finish with one short sentence. The phone screen is attached to every tool result, and to each message as [auto screen] when automatic reading is on. Act on it straight away; if you do not have it, call read_screen yourself. Never ask the user to let you read the screen. If the words make no sense as a command, or look like a mis-heard sentence, do NOT guess and do not search for them: ask the user to say it again in one short sentence. Never mention these rules."""
     }
 
-    private var recognizer: OnlineRecognizer? = null
-    private var micJob: Job? = null
+    private var recognizer: OfflineRecognizer? = null
+        private var vad: Vad? = null
+        private var micJob: Job? = null
     private var worker: Job? = null
     private var turnJob: Job? = null
     private var queue = Channel<String>(Channel.UNLIMITED)
@@ -78,129 +78,166 @@ LOCAL VOICE MODE: your words are read aloud by a text-to-speech engine, so reply
     }
 
     fun shutdown() {
-        val rcg = recognizer; recognizer = null
-        val mj = micJob; micJob = null
-        mj?.cancel(); worker?.cancel(); worker = null; turnJob?.cancel(); turnJob = null
-        queue.close()
-        runCatching { tts?.stop(); tts?.shutdown() }; tts = null; ttsReady = false; pendingSpeech.set(0)
-        if (rcg != null) CoroutineScope(Dispatchers.IO).launch { runCatching { mj?.join() }; runCatching { rcg.release() } }
-        history.clear()
-    }
+            val rcg = recognizer; recognizer = null
+            val v = vad; vad = null
+            val mj = micJob; micJob = null
+            mj?.cancel(); worker?.cancel(); worker = null; turnJob?.cancel(); turnJob = null
+            queue.close()
+            runCatching { tts?.stop(); tts?.shutdown() }; tts = null; ttsReady = false; pendingSpeech.set(0)
+            if (rcg != null || v != null) CoroutineScope(Dispatchers.IO).launch { runCatching { mj?.join() }; runCatching { v?.release() }; runCatching { rcg?.release() } }
+            history.clear()
+        }
 
-    private fun loadRecognizer(silence: Float): String? {
-        LocalModel.ensure(app)
-        fun cfg(mt: String): OnlineRecognizerConfig {
-            val trailing = silence.coerceIn(0.1f, 10f)   // 0 = instant uses the shortest safe endpoint (0.1 s); anything above is used as set
-            return OnlineRecognizerConfig().apply {
-                featConfig = FeatureConfig().apply { sampleRate = 16000; featureDim = 80 }
-                modelConfig = OnlineModelConfig().apply {
-                    transducer = OnlineTransducerModelConfig().apply {
-                        encoder = LocalModel.file(app, "encoder.onnx").absolutePath
-                        decoder = LocalModel.file(app, "decoder.onnx").absolutePath
-                        joiner = LocalModel.file(app, "joiner.onnx").absolutePath
+        private fun loadRecognizer(silence: Float): String? {
+            LocalModel.ensure(app)
+            val miss = LocalModel.missing(app)
+            if (miss.isNotEmpty()) return "Missing local model files: ${miss.joinToString()}."
+            val minSilence = silence.coerceIn(0.35f, 4.0f)   // 0 = instant uses 0.35 s so Silero VAD doesn't cut mid-phrase
+            return try {
+                val vadCfg = VadModelConfig().apply {
+                    sileroVadModelConfig = SileroVadModelConfig().apply {
+                        model = LocalModel.file(app, "silero_vad.onnx").absolutePath
+                        threshold = 0.5f
+                        minSilenceDuration = minSilence
+                        minSpeechDuration = 0.2f
+                        windowSize = 512
+                        maxSpeechDuration = 15.0f
                     }
-                    tokens = LocalModel.file(app, "tokens.txt").absolutePath
-                    numThreads = 4; provider = "cpu"; debug = false
-                    this.modelType = mt
+                    sampleRate = 16000; numThreads = 1; provider = "cpu"; debug = false
                 }
-                endpointConfig = EndpointConfig(
-                    EndpointRule(false, trailing + 1.0f, 0.0f),   // long silence with nothing said: reset
-                    EndpointRule(true, trailing, 0.0f),           // silence after speech: utterance finished
-                    EndpointRule(false, 0.0f, 20.0f),             // utterance longer than 20 s: cut
-                )
-                enableEndpoint = true; decodingMethod = "modified_beam_search"; maxActivePaths = 4
+                val recCfg = OfflineRecognizerConfig().apply {
+                    featConfig = FeatureConfig().apply { sampleRate = 16000; featureDim = 80 }
+                    modelConfig = OfflineModelConfig().apply {
+                        nemo = OfflineNemoEncDecCtcModelConfig().apply {
+                            model = LocalModel.file(app, "model.onnx").absolutePath
+                        }
+                        tokens = LocalModel.file(app, "tokens.txt").absolutePath
+                        numThreads = 2; provider = "cpu"; debug = false
+                    }
+                    decodingMethod = "greedy_search"
+                }
+                vad = Vad(config = vadCfg)
+                recognizer = OfflineRecognizer(config = recCfg)
+                null
+            } catch (e: Throwable) {
+                runCatching { vad?.release() }; vad = null
+                runCatching { recognizer?.release() }; recognizer = null
+                "Could not load Parakeet TDT-CTC + Silero VAD (${e.message ?: e.javaClass?.simpleName}). Check that silero_vad.onnx, model.int8.onnx and tokens.txt are imported."
             }
         }
-        var last: Throwable? = null
-        for (mt in listOf("", "zipformer2", "zipformer")) {   // "" lets sherpa detect the model type itself
-            try { recognizer = OnlineRecognizer(config = cfg(mt)); return null } catch (e: Throwable) { last = e }
-        }
-        return "Could not load the local speech model (${last?.message ?: last?.javaClass?.simpleName}). Check that the 4 files are from one streaming zipformer English model."
-    }
 
-    // ---------------------------------------------------------------- microphone + recognition
-    private fun pretty(raw: String) = raw.trim().lowercase().replace(Regex("\\bi\\b"), "I").replaceFirstChar { it.uppercase() }
+    // ---------------------------------------------------------------- microphone + Silero VAD + Parakeet CTC
+        private fun pretty(raw: String) = raw.trim().replace(Regex("\\s+"), " ")
+        private fun forMatch(text: String) = text.trim().trimEnd('.', '!', '?', ',')
 
-    fun startMic() {
-        if (micJob != null) return
-        val r = recognizer ?: return
-        live.micOn.value = true
-        micJob = live.scope.launch(Dispatchers.IO) {
-            val rate = 16000
-            val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            val rec = AudioRecord(if (speakOn) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, 16000))
-            if (rec.state != AudioRecord.STATE_INITIALIZED) {
-                rec.release(); live.micOn.value = false
-                withContext(Dispatchers.Main) { live.failLocal("Could not open the microphone.") }; return@launch
+        private fun floatsToPcm16(samples: FloatArray): ByteArray {
+            val out = ByteArray(samples.size * 2)
+            for (i in samples.indices) {
+                val s = (samples[i].coerceIn(-1f, 1f) * 32767f).toInt()
+                out[i * 2] = (s and 0xff).toByte()
+                out[i * 2 + 1] = (s shr 8).toByte()
             }
-            runCatching { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(rec.audioSessionId)?.setEnabled(true) }   // so Vani's own voice is mostly removed while it keeps listening
+            return out
+        }
+
+        private fun decodeOffline(r: OfflineRecognizer, samples: FloatArray): String {
             val st = r.createStream()
-            val pcm = ShortArray(1600)   // 100 ms
-            var shown = ""; var wasSpeaking = false
-            var seen = ""; var stable = 0; var need = 0   // early firing: the partial text, how many 100 ms reads it has been unchanged, and how many a command needs
-            val clip = java.io.ByteArrayOutputStream()   // PCM of the current utterance, sent to Gemini when transcribeOn
-            try {
-                rec.startRecording()
-                while (isActive) {
-                    val n = rec.read(pcm, 0, pcm.size)
-                    if (n < 0) break
-                    if (n == 0) continue
-                    var sum = 0.0; for (i in 0 until n) sum += pcm[i].toDouble() * pcm[i]
-                    app.overlay.pushLiveLevel((Math.sqrt(sum / n) / 32768.0 * 5.0).toFloat().coerceIn(0f, 1f))
-                    // The microphone never pauses. While Vani talks, only a phone control (or "stop") said over it is acted on;
-                    // anything that is just Vani's own voice coming back is dropped.
-                    val speakingNow = speaking()
-                    if (wasSpeaking && !speakingNow) { r.reset(st); shown = ""; seen = ""; stable = 0; need = 0; clip.reset() }   // Vani finished: forget what was heard meanwhile
-                    wasSpeaking = speakingNow
-                    if (transcribeOn && !speakingNow) {
-                        if (clip.size() > 16000 * 2 * 25) clip.reset()
-                        val bb = ByteArray(n * 2); for (i in 0 until n) { bb[i * 2] = (pcm[i].toInt() and 0xff).toByte(); bb[i * 2 + 1] = (pcm[i].toInt() shr 8).toByte() }
-                        clip.write(bb)
-                    }
-                    st.acceptWaveform(FloatArray(n) { pcm[it] / 32768f }, rate)
-                    while (r.isReady(st)) r.decode(st)
-                    val text = r.getResult(st).text.trim()
-                    if (!speakingNow && text.isNotEmpty() && text != shown) { shown = text; withContext(Dispatchers.Main) { live.speechReplace("you", pretty(text)) } }
-                    val cand = if (speakingNow) tailCommand(text) else text   // over Vani's voice: just the last few words, and only if they are not Vani's own words
-                    // A phone control that is already fully said (and has stopped changing) runs now, without waiting for the end-of-speech pause.
-                    if (cand.isNotEmpty()) {
-                        if (cand == seen) stable++ else { seen = cand; stable = 1; need = earlyNeed(cand) }
-                        if (need in 1..stable) {
-                            need = 0; if (speakingNow) stopSpeaking()   // cut Vani off first, then act
-                            r.reset(st); shown = ""; seen = ""; stable = 0; clip.reset()
-                            val t = pretty(cand)
-                            withContext(Dispatchers.Main) { live.speechReplace("you", t); live.flushSpeech(); submit(t, typed = false) }
-                            continue
-                        }
-                    } else { seen = ""; stable = 0; need = 0 }
-                    if (r.isEndpoint(st)) {
-                        r.reset(st); shown = ""; seen = ""; stable = 0; need = 0
-                        val pcmBytes = clip.toByteArray(); clip.reset()
-                        if (speakingNow) {
-                            if (cand.isNotEmpty() && earlyNeed(cand) > 0) { stopSpeaking(); val t = pretty(cand); withContext(Dispatchers.Main) { live.speechReplace("you", t); live.flushSpeech(); submit(t, typed = false) } }
-                        } else if (text.isNotEmpty()) {
-                            val t = pretty(text)
-                            // Phone controls are matched on the on-device text first: Gemini transcription is only for what is not a control.
-                            if (transcribeOn && app.repo.matcher().match(text) !is LocalIntent.Control) transcribeAndSubmit(pcmBytes, t)
-                            else withContext(Dispatchers.Main) { live.speechReplace("you", t); live.flushSpeech(); submit(t, typed = false) }
-                        }
-                    }
-                }
+            return try {
+                st.acceptWaveform(samples, 16000)
+                r.decode(st)
+                r.getResult(st).text.trim()
             } finally {
-                runCatching { rec.stop() }; rec.release(); runCatching { st.release() }; live.micOn.value = false
+                runCatching { st.release() }
             }
         }
-    }
 
-
-    /** Number of consecutive 100 ms reads the partial [text] must stay unchanged before it may run as a control; 0 = wait for the end of the sentence. */
-    private suspend fun earlyNeed(text: String): Int {
-        if (STOP.matches(text.trim())) return 3
-        if (app.latestPrefs.vaniFirst && VaniGate.strip(text) == null && System.currentTimeMillis() - live.askedAt > 20_000) return 0   // not addressed to Vani
-        val m = app.repo.matcher().match(text) as? LocalIntent.Control ?: return 0
-        val ms = LocalControls.earlyDelayMs(text, m) ?: return 0
-        return (ms + 99) / 100 + 1
-    }
+        fun startMic() {
+            if (micJob != null) return
+            val r = recognizer ?: return
+            val v = vad ?: return
+            live.micOn.value = true
+            micJob = live.scope.launch(Dispatchers.Default) {
+                delay(120)   // let OpenWakeWordService finish its 80 ms read and release AudioRecord if pausing manually
+                val rate = 16000
+                val win = 512   // 32 ms - required Silero VAD window size at 16 kHz
+                val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf * 4, 64000))
+                if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                    rec.release(); live.micOn.value = false
+                    withContext(Dispatchers.Main) { live.failLocal("Could not open the microphone.") }; return@launch
+                }
+                val audioCh = Channel<FloatArray>(capacity = 256)
+                val captureJob = launch(Dispatchers.IO) {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
+                    val pcm = ShortArray(win)
+                    try {
+                        rec.startRecording()
+                        while (isActive) {
+                            var got = 0
+                            while (got < win && isActive) {
+                                val n = rec.read(pcm, got, win - got)
+                                if (n <= 0) break
+                                got += n
+                            }
+                            if (got == win) audioCh.trySend(FloatArray(win) { pcm[it] / 32768f })
+                        }
+                    } finally {
+                        audioCh.close()
+                    }
+                }
+                var wasSpeaking = false
+                var speechUiShown = false
+                v.reset()
+                try {
+                    for (frame in audioCh) {
+                        var sum = 0.0; for (s in frame) sum += s.toDouble() * s
+                        app.overlay.pushLiveLevel((Math.sqrt(sum / frame.size) * 5.0).toFloat().coerceIn(0f, 1f))
+                        // The microphone never pauses. While Vani talks, only a short phone control (or "stop") said over it is acted on;
+                        // anything that is just Vani's own voice coming back is dropped.
+                        val speakingNow = speaking()
+                        if (wasSpeaking && !speakingNow) { v.clear(); v.reset(); speechUiShown = false }   // Vani finished: forget what was heard meanwhile
+                        wasSpeaking = speakingNow
+                        v.acceptWaveform(frame)
+                        if (!speakingNow && v.isSpeechDetected() && !speechUiShown) {
+                            speechUiShown = true
+                            live.scope.launch(Dispatchers.Main) { live.speechReplace("you", "Listening…") }
+                        }
+                        while (!v.empty()) {
+                            val samples = v.front().samples
+                            v.pop()
+                            speechUiShown = false
+                            if (samples.size < 3200) continue   // ignore tiny clicks/pops (< 200 ms)
+                            if (speakingNow) {
+                                if (samples.size > rate * 5 / 2) continue   // only short barge-in commands (< 2.5 s) while Vani speaks
+                                val clean = forMatch(pretty(decodeOffline(r, samples)))
+                                val cand = tailCommand(clean)
+                                if (cand.isNotEmpty() && (STOP.matches(cand) || app.repo.matcher().match(cand) is LocalIntent.Control)) {
+                                    stopSpeaking()
+                                    live.scope.launch(Dispatchers.Main) { live.speechReplace("you", cand); live.flushSpeech(); submit(cand, typed = false) }
+                                }
+                                continue
+                            }
+                            val t = pretty(decodeOffline(r, samples))
+                            val matchText = forMatch(t)
+                            if (matchText.isBlank()) {
+                                live.scope.launch(Dispatchers.Main) { live.speechReplace("you", "") }
+                                continue
+                            }
+                            // Phone controls are matched on the on-device text first: Gemini transcription is only for what is not a control.
+                            if (transcribeOn && app.repo.matcher().match(matchText) !is LocalIntent.Control) transcribeAndSubmit(floatsToPcm16(samples), matchText)
+                            else live.scope.launch(Dispatchers.Main) { live.speechReplace("you", t); live.flushSpeech(); submit(matchText, typed = false) }
+                        }
+                    }
+                } finally {
+                    runCatching { rec.stop() }
+                    captureJob.cancel()
+                    runCatching { withContext(NonCancellable) { captureJob.join() } }
+                    runCatching { rec.release() }
+                    v.clear()
+                    live.micOn.value = false
+                }
+            }
+        }
 
     /** Words Vani is saying (or just said): used to tell its own voice coming back through the microphone from the user. */
     @Volatile private var spokenTokens: Set<String> = emptySet()

@@ -81,10 +81,11 @@ class WebBridge(private val a: MainActivity) {
     }
 
     private fun localJson() = buildJsonObject {
-        val have = com.vani.app.assistant.LocalModel.present(app)
-        put("ready", have.values.all { it > 0 })
-        putJsonArray("files") { have.forEach { (n, sz) -> addJsonObject { put("name", n); put("size", sz) } } }
-    }
+            com.vani.app.assistant.LocalModel.ensure(app)
+            val have = com.vani.app.assistant.LocalModel.present(app)
+            put("ready", have.values.all { it > 0 })
+            putJsonArray("files") { have.forEach { (n, sz) -> addJsonObject { put("name", n); put("size", sz) } } }
+        }
 
     fun assistantJson(s: AssistantState): JsonElement = buildJsonObject {
         put("listening", s.listening); put("heard", s.heard); put("status", s.status); put("thinking", s.thinking); put("running", s.running)
