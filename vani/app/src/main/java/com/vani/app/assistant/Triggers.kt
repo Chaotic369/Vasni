@@ -128,7 +128,7 @@ class LiveSession(private val app: VaniApp) {
 
 SEE: the current screen is attached to EVERY tool result as untrusted_screen_data, already waited until it stopped changing: numbered elements like `#7 [btn] "Send" id=send @0.92,0.93`. First line screen_changed=true|false tells you whether the screen changed since you last saw it; false right after an action means that action probably did not work, so try another element or a different approach yourself. NEVER ask the user to read, show, or wait for the screen, and never say you are going to read it: you already have it. Call read_screen only when you need a fresh copy and have not just done an action. Before saying a task is done, check the attached screen proves it (the sent message appears, the switch changed, the page loaded); if not, fix it yourself without asking. Prefer tap_node(index) over tap_element when text is duplicated or unclear. A list marked ↓scroll continues below: scroll and read on instead of asking; when the user wants something read out or summarised from a long screen, scroll through it silently and then answer. Sparse screens (canvas, game, video, image) come with an automatic screenshot and OCR text: use them, and call look_screen only for a newer screenshot. Never announce or comment on the screen being off: tools wake it silently by themselves.
 FACTS: for anything current or uncertain (news, weather, sports scores, prices, who/what/when questions, recent events), call web_search; it opens Google in Chrome on the results, then call read_screen and speak the answer in your own words. Never say you cannot browse or search.
-ACT: launch_app, tap_node, tap_element, tap_coordinates, hold_element, type_text (modes replace/append, field by index), select_text, clipboard, scroll (direction, amount, mode fast/top/bottom, untilText), pinch (zoom in/out), drag, drag_node (pick up element #from and drop it on #to), press_key, wait_until, open_url, web_search, search_screen, send_media, whatsapp_message, call.
+ACT: launch_app, tap_node, tap_element, tap_coordinates (all support doubleTap=true), double_tap, hold_element (by index, query or xNorm/yNorm), type_text (modes replace/append, field by index), select_text, clipboard, scroll (direction, amount, mode fast/top/bottom, untilText, optional index/query for nested carousels/sheets; auto-swipes WebViews/canvas), pinch (zoom in/out), drag (supports holdMs lift, durationMs move, dropHoldMs settle-drop, optional waypoints & fromQuery/toQuery), drag_node (pick up element #from and drop on #to OR toX/toY with holdMs lift & dropHoldMs drop), press_key, wait_until, open_url, web_search, search_screen, send_media, whatsapp_message, call. Annotated screenshots include numbered Set-of-Mark badges (#1, #2...) matching tap_node/drag_node and 0.0-1.0 edge rulers for tap_coordinates/drag.
 PHONE: global_action (home, back, recents, notifications, quick_settings, power_dialog, lock_screen = screen off, screenshot), system_action (brightness, volume, mute, media, flashlight, dnd, rotation, screen_timeout, wake_screen, timer, alarm, wifi, bluetooth, airplane, nfc, location, setting_put/get), open_settings (any settings page), device_state.
 FAST CONTROLS (always use the direct tool, one call, never tap through Settings screens when a control exists; afterwards say the result in one short sentence). These tools return NO screen, only a verified result text: call the tool FIRST, wait for its result, then repeat that result truthfully. Never say it is done before the result arrives. If the result says still playing, failed, refused or not confirmed, say exactly that and try the next way yourself (for music that will not stop: open the player or the media notification, read_screen, tap its pause button):
 - flashlight / torch: system_action flashlight on|off|toggle. "torch chalu / band karo" too.
@@ -169,7 +169,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         /** Tools whose result is self-contained: no screen is read or sent after them (saves 0.5 - 2 s per command). */
         private val CONTROL_ONLY = setOf("system_action", "call", "set_ask_before_send", "set_theme_color", "rename_skill", "save_skill", "task_start", "end_session", "device_state", "list_skills", "forget_skill")
         /** Tools after which the executor has already waited for the screen to settle, so one read is enough. */
-        private val SETTLED = setOf("tap_node", "tap_element", "tap_coordinates", "type_text", "select_text", "clipboard", "press_key", "hold_element", "scroll", "pinch", "drag", "drag_node", "wait_until", "global_action", "launch_app")
+        private val SETTLED = setOf("tap_node", "tap_element", "tap_coordinates", "double_tap", "type_text", "select_text", "clipboard", "press_key", "hold_element", "scroll", "pinch", "drag", "drag_node", "wait_until", "global_action", "launch_app")
         private val SCREEN_SYSTEM_KEYS = setOf("camera", "open_settings", "show_alarms", "show_timers", "dark_mode")
         private val SCREEN_FREE_GLOBAL = setOf("lock_screen", "screen_off", "screenshot", "dismiss_shade")
         /** Tools hidden from the model: still handled, but calling them only costs an extra round trip. */
@@ -423,11 +423,21 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "newName" to "The name the user said", "name" to "Current name; leave empty for the action saved last", required = listOf("newName")),
             decl("repeat_task", "Runs again a task from Recent tasks that was not saved as an action. Empty query = the most recent one.",
                 "query" to "Words from the task goal or the person it was for", "inputs" to "name=value;name2=value2 for any placeholders", "confirmed" to "true only after the user said yes out loud to something irreversible"),
-            decl("drag", "Drags the finger from one point to another (fractions of the screen, 0 to 1). Add holdMs to press first, which is how drag and drop works; without it, it is a quick swipe.",
-                "x1" to "Start x, 0 to 1", "y1" to "Start y, 0 to 1", "x2" to "End x, 0 to 1", "y2" to "End y, 0 to 1",
-                "durationMs" to "Length of the move in milliseconds, default 400", "holdMs" to "Press time before the move, 0 for a plain swipe", required = listOf("x1", "y1", "x2", "y2")),
-            decl("drag_node", "Drag and drop: long-presses numbered element from, then drags it onto numbered element to. Use it for reordering lists, moving items between folders or dropping a file on a target. Read the screen first to get the numbers.",
-                "from" to "Number of the element to pick up", "to" to "Number of the element to drop on", "holdMs" to "How long to press before moving, default 600", required = listOf("from", "to")),
+            decl("drag", "Drags a finger between two points (fractions 0..1) or between fromQuery and toQuery. Set holdMs>0 (e.g. 600) to lift/pick up an item first, dropHoldMs (e.g. 250) to hold before releasing so folders/drop targets lock in, and optional waypoints 'x,y;x,y' for multi-point paths.",
+                            "x1" to "Start x, 0 to 1 (optional if fromQuery given)", "y1" to "Start y, 0 to 1 (optional if fromQuery given)",
+                            "x2" to "End x, 0 to 1 (optional if toQuery given)", "y2" to "End y, 0 to 1 (optional if toQuery given)",
+                            "fromQuery" to "Optional visible text of start element", "toQuery" to "Optional visible text of drop target",
+                            "waypoints" to "Optional intermediate normalized points 'x,y;x,y'",
+                            "durationMs" to "Length of the move in milliseconds, default 450",
+                            "holdMs" to "Press/lift time before moving in ms, 0 for a plain swipe/slider drag",
+                            "dropHoldMs" to "Settle hold at destination before lifting finger in ms (default 220 when holdMs>0, else 0)"),
+                        decl("drag_node", "Drag, lift and drop: picks up numbered element from (holdMs=600 by default; use 0 for sliders/immediate drags) and drops it onto numbered element to OR normalized coordinates toX/toY, holding dropHoldMs before releasing.",
+                            "from" to "Number of the element to pick up", "to" to "Number of the element to drop on (optional if toX/toY given)",
+                            "toX" to "Destination x 0..1 when dropping onto empty space or a slider position", "toY" to "Destination y 0..1 when dropping onto empty space",
+                            "waypoints" to "Optional intermediate normalized points 'x,y;x,y'",
+                            "holdMs" to "How long to press/lift before moving, default 600 (0 for immediate drag)",
+                            "durationMs" to "Move duration in ms, default 650",
+                            "dropHoldMs" to "Hold at destination before releasing finger in ms, default 250", required = listOf("from")),
             decl("send_media", "Sends a picture to a contact on WhatsApp. kind=screenshot takes a screenshot of the screen now and sends it; kind=photo or video sends the newest one from the gallery. Use it at once when the user asks to send a screenshot or photo to someone; the user already asked, so do not confirm.",
                 "kind" to "screenshot, photo or video", "contact" to "Name of the person as in contacts, or a saved alias", "caption" to "Optional text to send with it", "confirmed" to "true only after the user said yes out loud. Needed only when the Ask before sending setting is on.", required = listOf("contact")),
             decl("whatsapp_message", "Sends a WhatsApp text straight away. Use it at once when the user clearly asked to message someone: opens the chat, types the text and taps Send.",
@@ -704,7 +714,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
             return if (moved) r else "$r (screen did not visibly change - NOT confirmed: do not tell the user it worked; read_screen and try another way)"
         }
 
-        if (name in setOf("launch_app", "open_url", "tap_node", "tap_element", "tap_coordinates", "type_text", "select_text", "clipboard", "press_key", "hold_element", "wait_until", "scroll", "pinch", "drag", "drag_node", "send_media", "whatsapp_message", "search_screen", "read_screen", "look_screen", "ai_step", "run_skill", "repeat_task")) {
+        if (name in setOf("launch_app", "open_url", "tap_node", "tap_element", "tap_coordinates", "double_tap", "type_text", "select_text", "clipboard", "press_key", "hold_element", "wait_until", "scroll", "pinch", "drag", "drag_node", "send_media", "whatsapp_message", "search_screen", "read_screen", "look_screen", "ai_step", "run_skill", "repeat_task")) {
                     val blocked = ensureAwake(svc, drv)
                     if (blocked != null) return Res(false, blocked, name)
                 }
@@ -726,22 +736,34 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "read_screen" -> { desc = "Read screen"; "Screen attached." }
                 "ai_step" -> { desc = "Look at screen for: ${s("goal")}"; "Screen attached. Use the other tools to do it." }
                 "look_screen" -> {
-                    desc = "Look at screen"
-                    val bmp = ScreenOcr.screenshot(svc) ?: throw StepFailure("A screenshot is not possible here (Android 11+ needed, or the screen is protected or off).")
-                    val lines = ScreenOcr.lines(bmp)
-                    if (localMode) localShot = ScreenOcr.jpegBase64(bmp)
-                    else ws?.send("""{"realtimeInput":{"video":{"data":"${ScreenOcr.jpegBase64(bmp)}","mimeType":"image/jpeg"}}}""")
-                    val (w, h) = drv.screenSize()
-                    "Screenshot sent as an image: look at it now. Text read from it:\n" + lines.take(60).joinToString("\n") { "\"${it.text}\" @%.2f,%.2f".format(it.cx.toFloat() / w, it.cy.toFloat() / h) }
-                }
-                "task_start" -> { desc = "Task: ${s("goal")}"; autoSaveTask(); trace.begin(s("goal"), drv.currentPackage(), s("contact")); "Task started. Every step that works is remembered on the phone." }
-                "tap_element" -> { val q = s("query"); desc = "Tap \"$q\""; act(Step(StepType.TAP, Target(text = q, contentDesc = q), timeoutMs = 6000, retries = 0)) }
-                "tap_node" -> { val i = d("index")?.toInt() ?: throw StepFailure("tap_node needs index"); desc = "Tap #$i"; act(Step(StepType.TAP, posTarget(i), timeoutMs = 3000, retries = 0)) }
-                "tap_coordinates" -> {
-                    val x = (d("xNorm") ?: 0.5).coerceIn(0.0, 1.0); val y = (d("yNorm") ?: 0.5).coerceIn(0.0, 1.0)
-                    desc = "Tap (%.2f, %.2f)".format(x, y)
-                    act(Step(StepType.TAP, Target(relX = x.toFloat(), relY = y.toFloat()), timeoutMs = 3000, retries = 0))
-                }
+                                    desc = "Look at screen"
+                                    runCatching { drv.snapshot() }
+                                    val bmp = ScreenOcr.screenshot(svc) ?: throw StepFailure("A screenshot is not possible here (Android 11+ needed, or the screen is protected or off).")
+                                    val lines = ScreenOcr.lines(bmp)
+                                    val (w, h) = drv.screenSize()
+                                    val annotated = runCatching { ScreenOcr.annotate(bmp, ScreenIndex.last, w, h) }.getOrDefault(bmp)
+                                    val b64 = ScreenOcr.jpegBase64(annotated)
+                                    if (localMode) localShot = b64
+                                    else ws?.send("""{"realtimeInput":{"video":{"data":"$b64","mimeType":"image/jpeg"}}}""")
+                                    "Annotated Set-of-Mark screenshot sent (#1, #2... match tap_node/drag_node; edge rulers 0.0-1.0 match tap_coordinates/drag). Text read from it:\n" + lines.take(60).joinToString("\n") { "\"${it.text}\" @%.2f,%.2f".format(it.cx.toFloat() / w, it.cy.toFloat() / h) }
+                                }
+                                "task_start" -> { desc = "Task: ${s("goal")}"; autoSaveTask(); trace.begin(s("goal"), drv.currentPackage(), s("contact")); "Task started. Every step that works is remembered on the phone." }
+                                "tap_element" -> { val q = s("query"); val dbl = b("doubleTap"); desc = (if (dbl) "Double-tap " else "Tap ") + "\"$q\""; act(Step(StepType.TAP, Target(text = q, contentDesc = q), mode = if (dbl) "double" else null, timeoutMs = 6000, retries = 0)) }
+                                "tap_node" -> { val i = d("index")?.toInt() ?: throw StepFailure("tap_node needs index"); val dbl = b("doubleTap"); desc = (if (dbl) "Double-tap " else "Tap ") + "#$i"; act(Step(StepType.TAP, posTarget(i), mode = if (dbl) "double" else null, timeoutMs = 3000, retries = 0)) }
+                                "tap_coordinates" -> {
+                                    val x = (d("xNorm") ?: 0.5).coerceIn(0.0, 1.0); val y = (d("yNorm") ?: 0.5).coerceIn(0.0, 1.0)
+                                    val dbl = b("doubleTap")
+                                    desc = (if (dbl) "Double-tap " else "Tap ") + "(%.2f, %.2f)".format(x, y)
+                                    act(Step(StepType.TAP, Target(relX = x.toFloat(), relY = y.toFloat()), mode = if (dbl) "double" else null, timeoutMs = 3000, retries = 0))
+                                }
+                                "double_tap" -> {
+                                    val target = d("index")?.let { posTarget(it.toInt()) }
+                                        ?: queryTarget(s("query"))
+                                        ?: if (d("xNorm") != null && d("yNorm") != null) Target(relX = d("xNorm")!!.coerceIn(0.0, 1.0).toFloat(), relY = d("yNorm")!!.coerceIn(0.0, 1.0).toFloat()) else null
+                                        ?: throw StepFailure("double_tap needs index, query, or xNorm/yNorm")
+                                    desc = "Double-tap ${target.describe()}"
+                                    act(Step(StepType.TAP, target, mode = "double", timeoutMs = 4000, retries = 0))
+                                }
                 "type_text" -> {
                     val t = s("text"); desc = "Type text (${t.length} chars)"
                     val target = d("index")?.let { posTarget(it.toInt()) } ?: queryTarget(s("field"))
@@ -766,35 +788,61 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                     }
                 }
                 "hold_element" -> {
-                    val q = s("query"); desc = "Hold \"$q\""
-                    act(Step(StepType.HOLD, Target(text = q, contentDesc = q), holdMs = d("durationMs")?.toLong() ?: 700L, timeoutMs = 5000, retries = 0))
-                }
-                "wait_until" -> {
-                    val cond = s("condition"); desc = "Wait until \"$cond\""
-                    act(Step(StepType.WAIT_UNTIL, value = cond, timeoutMs = (d("timeoutMs")?.toLong() ?: 8000L).coerceIn(500, 30_000), retries = 0))
-                }
-                "scroll" -> {
-                    val dir = s("direction").lowercase().ifBlank { "down" }; val until = s("untilText")
-                    desc = if (until.isNotBlank()) "Scroll $dir to \"$until\"" else "Scroll $dir"
-                    act(Step(StepType.SCROLL, if (until.isNotBlank()) Target(text = until) else null, value = dir,
-                        mode = if (until.isNotBlank()) "until" else s("mode").lowercase().ifBlank { null }, amount = d("amount")?.toFloat(), timeoutMs = 3000, retries = 0))
-                }
-                "pinch" -> {
-                    val zoom = s("zoom").lowercase().ifBlank { "in" }; desc = "Pinch $zoom"
-                    val target = d("index")?.let { posTarget(it.toInt()) } ?: queryTarget(s("query"))
-                    act(Step(StepType.PINCH, target, value = zoom, amount = d("amount")?.toFloat(), timeoutMs = 3000, retries = 0))
-                }
-                "drag" -> {
-                    val (w, h) = drv.screenSize(); desc = "Drag"
-                    val x1 = ((d("x1") ?: 0.5) * w).toInt(); val y1 = ((d("y1") ?: 0.7) * h).toInt(); val x2 = ((d("x2") ?: 0.5) * w).toInt(); val y2 = ((d("y2") ?: 0.3) * h).toInt()
-                    val hold = d("holdMs")?.toLong() ?: 0L
-                    mustChange {
-                        val ok = if (hold > 0) drv.dragHold(x1, y1, x2, y2, hold, d("durationMs")?.toLong() ?: 500L)
-                            else drv.swipeBy(x1, y1, x2, y2, d("durationMs")?.toLong() ?: 400L)
-                        if (!ok) throw StepFailure("The drag was rejected")
-                        "Dragged"
-                    }
-                }
+                                    val target = d("index")?.let { posTarget(it.toInt()) }
+                                        ?: queryTarget(s("query"))
+                                        ?: if (d("xNorm") != null && d("yNorm") != null) Target(relX = d("xNorm")!!.coerceIn(0.0, 1.0).toFloat(), relY = d("yNorm")!!.coerceIn(0.0, 1.0).toFloat()) else null
+                                        ?: throw StepFailure("hold_element needs index, query, or xNorm/yNorm")
+                                    desc = "Hold ${target.describe()}"
+                                    act(Step(StepType.HOLD, target, holdMs = d("durationMs")?.toLong() ?: 700L, timeoutMs = 5000, retries = 0))
+                                }
+                                "wait_until" -> {
+                                    val cond = s("condition"); desc = "Wait until \"$cond\""
+                                    act(Step(StepType.WAIT_UNTIL, value = cond, timeoutMs = (d("timeoutMs")?.toLong() ?: 8000L).coerceIn(500, 30_000), retries = 0))
+                                }
+                                "scroll" -> {
+                                    val dir = s("direction").lowercase().ifBlank { "down" }; val until = s("untilText")
+                                    val container = if (until.isNotBlank()) Target(text = until) else d("index")?.let { posTarget(it.toInt()) } ?: queryTarget(s("query"))
+                                    desc = if (until.isNotBlank()) "Scroll $dir to \"$until\"" else "Scroll $dir"
+                                    act(Step(StepType.SCROLL, container, value = dir,
+                                        mode = if (until.isNotBlank()) "until" else s("mode").lowercase().ifBlank { null }, amount = d("amount")?.toFloat(), timeoutMs = 3000, retries = 0))
+                                }
+                                "pinch" -> {
+                                    val zoom = s("zoom").lowercase().ifBlank { "in" }; desc = "Pinch $zoom"
+                                    val target = d("index")?.let { posTarget(it.toInt()) } ?: queryTarget(s("query"))
+                                    act(Step(StepType.PINCH, target, value = zoom, amount = d("amount")?.toFloat(), timeoutMs = 3000, retries = 0))
+                                }
+                                "drag" -> {
+                                    val (w, h) = drv.screenSize(); desc = "Drag"
+                                    val curRoot = drv.root()
+                                    suspend fun ptOf(qKey: String, xKey: String, yKey: String, defX: Double, defY: Double): Pair<Int, Int> {
+                                        val q = s(qKey)
+                                        if (q.isNotBlank()) {
+                                            val m = curRoot?.let { NodeFinder.find(it, Target(text = q, contentDesc = q), w to h) }
+                                            if (m != null) return m.x to m.y
+                                            drv.ocrFind(q)?.let { return it }
+                                            throw StepFailure("Could not find \"$q\" to drag")
+                                        }
+                                        return ((d(xKey) ?: defX).coerceIn(0.0, 1.0) * w).toInt() to ((d(yKey) ?: defY).coerceIn(0.0, 1.0) * h).toInt()
+                                    }
+                                    val startPt = ptOf("fromQuery", "x1", "y1", 0.5, 0.7)
+                                    val endPt = ptOf("toQuery", "x2", "y2", 0.5, 0.3)
+                                    val mids = s("waypoints").split(';').mapNotNull { seg ->
+                                        val p = seg.trim().split(',')
+                                        if (p.size == 2) {
+                                            val wx = p[0].trim().toDoubleOrNull()?.coerceIn(0.0, 1.0)
+                                            val wy = p[1].trim().toDoubleOrNull()?.coerceIn(0.0, 1.0)
+                                            if (wx != null && wy != null) (wx * w).toInt() to (wy * h).toInt() else null
+                                        } else null
+                                    }
+                                    val hold = (d("holdMs")?.toLong() ?: 0L).coerceAtLeast(0L)
+                                    val dur = d("durationMs")?.toLong() ?: if (hold > 0) 550L else 400L
+                                    val dropHold = d("dropHoldMs")?.toLong() ?: if (hold > 0) 220L else 0L
+                                    mustChange {
+                                        val ok = drv.dragDrop(listOf(startPt) + mids + endPt, holdMs = hold, moveMs = dur, dropHoldMs = dropHold)
+                                        if (!ok) throw StepFailure("The drag was rejected")
+                                        if (hold > 0) "Lifted and dragged" else "Dragged"
+                                    }
+                                }
                 "open_url" -> { desc = "Open ${s("url")}"; act(Step(StepType.OPEN_URL, value = s("url"), retries = 0)) }
                 "web_search" -> {
                     val q = s("query"); desc = "Search \"$q\""
@@ -845,14 +893,37 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                     app.repo.deleteAction(def.id); SkillStore.forget(app, def.id); "Forgot skill \"${def.name}\"."
                 }
                 "drag_node" -> {
-                    val fromNo = d("from")?.toInt() ?: throw StepFailure("drag_node needs from (the element number)")
-                    val toNo = d("to")?.toInt() ?: throw StepFailure("drag_node needs to (the element number)")
-                    val fromN = ScreenIndex.get(fromNo) ?: throw StepFailure("There is no element #$fromNo on the last screen read. Call read_screen again.")
-                    val toN = ScreenIndex.get(toNo) ?: throw StepFailure("There is no element #$toNo on the last screen read. Call read_screen again.")
-                    desc = "Drag #$fromNo onto #$toNo"
-                    if (!drv.dragHold(fromN.cx, fromN.cy, toN.cx, toN.cy, d("holdMs")?.toLong() ?: 600L, 700L)) throw StepFailure("The system rejected the drag gesture")
-                    "Dragged #$fromNo onto #$toNo. Read the screen to check it landed."
-                }
+                                    val (w, h) = drv.screenSize()
+                                    val fromNo = d("from")?.toInt() ?: throw StepFailure("drag_node needs from (the element number)")
+                                    val fromN = ScreenIndex.get(fromNo) ?: throw StepFailure("There is no element #$fromNo on the last screen read. Call read_screen again.")
+                                    val toNo = d("to")?.toInt()
+                                    val toPt: Pair<Int, Int> = when {
+                                        toNo != null -> {
+                                            val toN = ScreenIndex.get(toNo) ?: throw StepFailure("There is no element #$toNo on the last screen read. Call read_screen again.")
+                                            toN.cx to toN.cy
+                                        }
+                                        d("toX") != null && d("toY") != null ->
+                                            (d("toX")!!.coerceIn(0.0, 1.0) * w).toInt() to (d("toY")!!.coerceIn(0.0, 1.0) * h).toInt()
+                                        else -> throw StepFailure("drag_node needs either to (element number) or toX/toY (normalized 0..1)")
+                                    }
+                                    val mids = s("waypoints").split(';').mapNotNull { seg ->
+                                        val p = seg.trim().split(',')
+                                        if (p.size == 2) {
+                                            val wx = p[0].trim().toDoubleOrNull()?.coerceIn(0.0, 1.0)
+                                            val wy = p[1].trim().toDoubleOrNull()?.coerceIn(0.0, 1.0)
+                                            if (wx != null && wy != null) (wx * w).toInt() to (wy * h).toInt() else null
+                                        } else null
+                                    }
+                                    val hold = (d("holdMs")?.toLong() ?: 600L).coerceAtLeast(0L)
+                                    val moveMs = d("durationMs")?.toLong() ?: 650L
+                                    val dropHold = (d("dropHoldMs")?.toLong() ?: if (hold > 0) 250L else 0L).coerceAtLeast(0L)
+                                    val targetLabel = if (toNo != null) "#$toNo" else "(%.2f, %.2f)".format(toPt.first.toFloat() / w, toPt.second.toFloat() / h)
+                                    desc = "Drag #$fromNo to $targetLabel"
+                                    if (!drv.dragDrop(listOf(fromN.cx to fromN.cy) + mids + toPt, holdMs = hold, moveMs = moveMs, dropHoldMs = dropHold)) {
+                                        throw StepFailure("The system rejected the drag gesture")
+                                    }
+                                    "Dragged #$fromNo to $targetLabel. Check the attached screen to verify it landed."
+                                }
                 "send_media" -> {
                     val kind = s("kind").lowercase().ifBlank { "screenshot" }
                     val who = s("contact").trim().ifBlank { throw StepFailure("Who should I send it to?") }
@@ -936,44 +1007,49 @@ When you finish a task, say so in one short sentence. If the user says stop or g
      * screen, says whether the screen changed since the model last saw it, and on canvas/video/game/image screens attaches a real
      * screenshot plus its OCR text on its own.
      */
-    internal suspend fun screenAfter(hasLook: Boolean, quick: Boolean = false): String {
-        val svc = VaniAccessibilityService.instance
-        val drv = svc?.driver()
-        var screen = ""
-        var prev: String? = null; var sig = ""
-        val deadline = System.currentTimeMillis() + 900
-        var tries = 0
-        while (true) {
-            screen = runCatching { drv?.snapshot().orEmpty() }.getOrDefault("")
-            tries++
-            sig = screen.lines().drop(1).joinToString("\n")   // the first line (battery, keyboard...) may tick; the elements decide
-            if (quick || (prev != null && sig == prev)) break   // quick: the executor already waited for the screen to settle
-            prev = sig
-            if (drv == null || tries >= 4 || System.currentTimeMillis() > deadline) break
-            delay(80)
-        }
-        val changed = sig != lastScreenSig; lastScreenSig = sig
-        if (svc != null && drv != null && ScreenIndex.last.size < 4 && !hasLook) {
-            val (sw, sh) = runCatching { drv.screenSize() }.getOrDefault(1 to 1)
-            val bmp = runCatching { ScreenOcr.screenshot(svc) }.getOrNull()
-            val ocr = if (bmp != null) runCatching { ScreenOcr.lines(bmp) }.getOrDefault(emptyList()) else runCatching { drv.ocrLines() }.getOrDefault(emptyList())
-            if (ocr.isNotEmpty()) screen += "OCR text (few accessibility nodes on this screen):\n" + ocr.take(40).joinToString("\n") { "\"${it.text}\" @%.2f,%.2f".format(it.cx.toFloat() / sw, it.cy.toFloat() / sh) } + "\n"
-            val b64 = if (bmp != null) runCatching { ScreenOcr.jpegBase64(bmp) }.getOrNull() else null
-            if (b64 != null) {
-                if (localMode) localShot = b64 else ws?.send("""{"realtimeInput":{"video":{"data":"$b64","mimeType":"image/jpeg"}}}""")
-                screen += "(A screenshot of this screen was attached automatically: look at it before acting.)\n"
+    internal suspend fun screenAfter(hasLook: Boolean, quick: Boolean = false, forceShot: Boolean = false): String {
+            val svc = VaniAccessibilityService.instance
+            val drv = svc?.driver()
+            var screen = ""
+            var prev: String? = null; var sig = ""
+            val deadline = System.currentTimeMillis() + 900
+            var tries = 0
+            while (true) {
+                screen = runCatching { drv?.snapshot().orEmpty() }.getOrDefault("")
+                tries++
+                sig = screen.lines().drop(1).joinToString("\n")   // the first line (battery, keyboard...) may tick; the elements decide
+                val evQuiet = drv == null || (System.currentTimeMillis() - drv.lastUiEventMs()) >= 140
+                if (quick || (prev != null && sig == prev && evQuiet)) break   // quick: the executor already waited for the screen to settle
+                prev = sig
+                if (drv == null || tries >= 5 || System.currentTimeMillis() > deadline) break
+                delay(80)
             }
+            val changed = sig != lastScreenSig; lastScreenSig = sig
+            val sparse = ScreenIndex.last.size < 6
+            if (svc != null && drv != null && (sparse || forceShot) && !hasLook) {
+                val (sw, sh) = runCatching { drv.screenSize() }.getOrDefault(1 to 1)
+                val bmp = runCatching { ScreenOcr.screenshot(svc) }.getOrNull()
+                if (sparse) {
+                    val ocr = if (bmp != null) runCatching { ScreenOcr.lines(bmp) }.getOrDefault(emptyList()) else runCatching { drv.ocrLines() }.getOrDefault(emptyList())
+                    if (ocr.isNotEmpty()) screen += "OCR text (few accessibility nodes on this screen):\n" + ocr.take(40).joinToString("\n") { "\"${it.text}\" @%.2f,%.2f".format(it.cx.toFloat() / sw, it.cy.toFloat() / sh) } + "\n"
+                }
+                val annotated = if (bmp != null) runCatching { ScreenOcr.annotate(bmp, ScreenIndex.last, sw, sh) }.getOrDefault(bmp) else null
+                val b64 = if (annotated != null) runCatching { ScreenOcr.jpegBase64(annotated) }.getOrNull() else null
+                if (b64 != null) {
+                    if (localMode) localShot = b64 else ws?.send("""{"realtimeInput":{"video":{"data":"$b64","mimeType":"image/jpeg"}}}""")
+                    screen += "(An annotated Set-of-Mark screenshot with #numbers and 0.0-1.0 edge rulers was attached automatically: inspect it before acting.)\n"
+                }
+            }
+            return "screen_changed=$changed\n$screen"
         }
-        return "screen_changed=$changed\n$screen"
-    }
 
-    /** The screen text that goes back with a batch of tool results: nothing for pure controls, one read when the executor already settled, a settled read otherwise. */
-    internal suspend fun screenForCalls(calls: List<Pair<String, JsonObject>>): String {
-        if (calls.none { needsScreen(it.first, it.second) })
-            return "screen_changed=unknown\n(No screen attached: control tools such as volume, flashlight, media, alarms and calls return their own verified result text. Trust it. Call read_screen only if you need to see the screen.)"
-        val quick = calls.all { it.first in SETTLED }
-        return screenAfter(calls.any { it.first == "look_screen" }, quick)
-    }
+        /** The screen text that goes back with a batch of tool results: nothing for pure controls, one read when the executor already settled, a settled read otherwise. */
+        internal suspend fun screenForCalls(calls: List<Pair<String, JsonObject>>, forceShot: Boolean = false): String {
+            if (calls.none { needsScreen(it.first, it.second) })
+                return "screen_changed=unknown\n(No screen attached: control tools such as volume, flashlight, media, alarms and calls return their own verified result text. Trust it. Call read_screen only if you need to see the screen.)"
+            val quick = calls.all { it.first in SETTLED }
+            return screenAfter(calls.any { it.first == "look_screen" }, quick, forceShot)
+        }
 
     /** Runs one tool for the local engine with the same logging, overlay updates and locking as a Gemini Live tool call. */
     internal suspend fun runLocalTool(name: String, args: JsonObject): Pair<Boolean, String> = toolLock.withLock {
@@ -1030,7 +1106,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 results += Triple(id, name, r); ran += name to args
             }
             app.overlay.setLiveMode(OverlayManager.ORB_LISTENING)
-            val screen = if (blocked) "screen_changed=unknown\n(ignored: not addressed to Vani)" else screenForCalls(ran)
+            val screen = if (blocked) "screen_changed=unknown\n(ignored: not addressed to Vani)" else screenForCalls(ran, forceShot = results.any { !it.third.ok })
             if (!active.value) return@withLock
             val msg = buildJsonObject {
                 putJsonObject("toolResponse") {

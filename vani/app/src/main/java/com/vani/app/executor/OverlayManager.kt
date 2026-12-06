@@ -317,7 +317,46 @@ class OverlayManager(private val ctx: Context) {
         main.post { if (m == ORB_SPEAKING && liveView != null) showEdgeGlow() else hideEdgeGlow() }
     }
     private var edgeGlow: View? = null
-    private fun showEdgeGlow() {
+        private val passCount = java.util.concurrent.atomic.AtomicInteger(0)
+        private val hideCount = java.util.concurrent.atomic.AtomicInteger(0)
+        private val savedVis = HashMap<View, Int>()
+
+        private fun runOnMainSync(block: () -> Unit) {
+            if (Looper.myLooper() == Looper.getMainLooper()) { runCatching(block); return }
+            val latch = java.util.concurrent.CountDownLatch(1)
+            main.post { try { runCatching(block) } finally { latch.countDown() } }
+            runCatching { latch.await(80, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        }
+
+        /** Makes Vani's overlays non-touchable while an accessibility gesture runs so taps/drags land underneath the orb/caption too. */
+        fun setGesturePassThrough(pass: Boolean) {
+            val active = if (pass) passCount.incrementAndGet() > 0 else passCount.updateAndGet { maxOf(0, it - 1) } > 0
+            runOnMainSync {
+                listOfNotNull(liveView, pill, bubble, floatBtn).forEach { v ->
+                    val p = v.layoutParams as? WindowManager.LayoutParams ?: return@forEach
+                    val had = (p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0
+                    if (had == active) return@forEach
+                    p.flags = if (active) p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                    runCatching { wm()?.updateViewLayout(v, p) }
+                }
+            }
+        }
+
+        /** Temporarily hides Vani's own overlays during takeScreenshot() so the vision model sees an unobstructed app screen. */
+        fun setHiddenForCapture(hide: Boolean) {
+            val active = if (hide) hideCount.incrementAndGet() > 0 else hideCount.updateAndGet { maxOf(0, it - 1) } > 0
+            runOnMainSync {
+                val views = listOfNotNull(liveView, edgeGlow, pill, bubble, floatBtn)
+                if (active) {
+                    views.forEach { v -> if (v !in savedVis) savedVis[v] = v.visibility; v.visibility = View.INVISIBLE }
+                } else {
+                    views.forEach { v -> v.visibility = savedVis.remove(v) ?: View.VISIBLE }
+                    savedVis.clear()
+                }
+            }
+        }
+
+        private fun showEdgeGlow() {
         if (edgeGlow != null || !canDraw()) return
         val v = View(svc ?: ctx).apply { background = EdgeGlowDrawable(liveAccent, dp(70).toFloat()); alpha = 0f }
         val glp = WindowManager.LayoutParams(

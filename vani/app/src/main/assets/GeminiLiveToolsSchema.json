@@ -1,57 +1,95 @@
 [
   {
-    "name": "tap_node",
-    "description": "Taps element #index from the numbered screen list. Best choice when several elements share text.",
-    "parameters": {
-      "type": "OBJECT",
-      "properties": {
-        "index": {
-          "type": "INTEGER",
-          "description": "The # number from the screen list"
-        }
-      },
-      "required": [
-        "index"
-      ]
-    }
-  },
-  {
-    "name": "tap_element",
-    "description": "Taps an element on the screen matching the visible text or description, with OCR fallback.",
-    "parameters": {
-      "type": "OBJECT",
-      "properties": {
-        "query": {
-          "type": "STRING",
-          "description": "Visible text or description of the UI element to tap."
-        }
-      },
-      "required": [
-        "query"
-      ]
-    }
-  },
-  {
-    "name": "tap_coordinates",
-    "description": "Taps normalized screen coordinates (0.0 to 1.0).",
-    "parameters": {
-      "type": "OBJECT",
-      "properties": {
-        "xNorm": {
-          "type": "NUMBER",
-          "description": "0.0 left to 1.0 right"
+      "name": "tap_node",
+      "description": "Taps (or double-taps) element #index from the numbered screen list or Set-of-Mark screenshot. Best choice when several elements share text.",
+      "parameters": {
+        "type": "OBJECT",
+        "properties": {
+          "index": {
+            "type": "INTEGER",
+            "description": "The # number from the screen list or screenshot badge"
+          },
+          "doubleTap": {
+            "type": "BOOLEAN",
+            "description": "true to double-tap (optional)"
+          }
         },
-        "yNorm": {
-          "type": "NUMBER",
-          "description": "0.0 top to 1.0 bottom"
-        }
-      },
-      "required": [
-        "xNorm",
-        "yNorm"
-      ]
-    }
-  },
+        "required": [
+          "index"
+        ]
+      }
+    },
+    {
+      "name": "tap_element",
+      "description": "Taps (or double-taps) an element on the screen matching the visible text or description, with OCR fallback.",
+      "parameters": {
+        "type": "OBJECT",
+        "properties": {
+          "query": {
+            "type": "STRING",
+            "description": "Visible text or description of the UI element to tap."
+          },
+          "doubleTap": {
+            "type": "BOOLEAN",
+            "description": "true to double-tap (optional)"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "tap_coordinates",
+      "description": "Taps (or double-taps) normalized screen coordinates (0.0 to 1.0). Works everywhere including canvas, games, maps and WebViews.",
+      "parameters": {
+        "type": "OBJECT",
+        "properties": {
+          "xNorm": {
+            "type": "NUMBER",
+            "description": "0.0 left to 1.0 right"
+          },
+          "yNorm": {
+            "type": "NUMBER",
+            "description": "0.0 top to 1.0 bottom"
+          },
+          "doubleTap": {
+            "type": "BOOLEAN",
+            "description": "true to double-tap (optional)"
+          }
+        },
+        "required": [
+          "xNorm",
+          "yNorm"
+        ]
+      }
+    },
+    {
+      "name": "double_tap",
+      "description": "Double-taps an element by #index, visible text query, or normalized coordinates xNorm/yNorm (like posts, zoom maps/photos, select words).",
+      "parameters": {
+        "type": "OBJECT",
+        "properties": {
+          "index": {
+            "type": "INTEGER",
+            "description": "Element # from the screen list (optional)"
+          },
+          "query": {
+            "type": "STRING",
+            "description": "Visible text or description (optional)"
+          },
+          "xNorm": {
+            "type": "NUMBER",
+            "description": "0.0 left to 1.0 right (optional)"
+          },
+          "yNorm": {
+            "type": "NUMBER",
+            "description": "0.0 top to 1.0 bottom (optional)"
+          }
+        },
+        "required": []
+      }
+    },
   {
     "name": "type_text",
     "description": "Types into an input field. Without index/field it uses the focused input, else the first visible one. Clipboard-paste fallback is automatic.",
@@ -157,25 +195,35 @@
     }
   },
   {
-    "name": "hold_element",
-    "description": "Long-presses an element for a duration.",
-    "parameters": {
-      "type": "OBJECT",
-      "properties": {
-        "query": {
-          "type": "STRING",
-          "description": "Visible text or description"
+      "name": "hold_element",
+      "description": "Long-presses an element by #index, visible text query, or normalized coordinates xNorm/yNorm.",
+      "parameters": {
+        "type": "OBJECT",
+        "properties": {
+          "index": {
+            "type": "INTEGER",
+            "description": "Element # from the screen list (optional)"
+          },
+          "query": {
+            "type": "STRING",
+            "description": "Visible text or description (optional)"
+          },
+          "xNorm": {
+            "type": "NUMBER",
+            "description": "0.0 left to 1.0 right (optional)"
+          },
+          "yNorm": {
+            "type": "NUMBER",
+            "description": "0.0 top to 1.0 bottom (optional)"
+          },
+          "durationMs": {
+            "type": "INTEGER",
+            "description": "Hold time in ms (default 700)"
+          }
         },
-        "durationMs": {
-          "type": "INTEGER",
-          "description": "Hold time in ms (default 700)"
-        }
-      },
-      "required": [
-        "query"
-      ]
-    }
-  },
+        "required": []
+      }
+    },
   {
     "name": "wait_until",
     "description": "Waits until text appears on screen or the UI settles.",
@@ -213,44 +261,52 @@
     }
   },
   {
-    "name": "scroll",
-    "description": "Scrolls the main list. Use untilText to scroll until something is visible, mode=top/bottom to jump to the ends, mode=fast for a fling, amount for a partial scroll.",
-    "parameters": {
-      "type": "OBJECT",
-      "properties": {
-        "direction": {
-          "type": "STRING",
-          "enum": [
-            "UP",
-            "DOWN",
-            "LEFT",
-            "RIGHT"
-          ],
-          "description": "DOWN = see content further down"
+      "name": "scroll",
+      "description": "Scrolls any list, carousel, WebView or page (auto-falls back to finger swipe). Use index/query to scroll a specific nested container, untilText to scroll until text is visible, mode=top/bottom to jump to the ends, mode=fast for a fling, amount for a partial scroll.",
+      "parameters": {
+        "type": "OBJECT",
+        "properties": {
+          "direction": {
+            "type": "STRING",
+            "enum": [
+              "UP",
+              "DOWN",
+              "LEFT",
+              "RIGHT"
+            ],
+            "description": "DOWN = see content further down"
+          },
+          "amount": {
+            "type": "NUMBER",
+            "description": "Fraction of the list to travel, 0.1 to 0.95 (optional)"
+          },
+          "mode": {
+            "type": "STRING",
+            "enum": [
+              "fast",
+              "top",
+              "bottom"
+            ],
+            "description": "Optional speed or jump"
+          },
+          "untilText": {
+            "type": "STRING",
+            "description": "Keep scrolling until this text is visible (optional)"
+          },
+          "index": {
+            "type": "INTEGER",
+            "description": "Optional element # inside the scrollable container to scroll"
+          },
+          "query": {
+            "type": "STRING",
+            "description": "Optional text inside the scrollable container to scroll"
+          }
         },
-        "amount": {
-          "type": "NUMBER",
-          "description": "Fraction of the list to travel, 0.1 to 0.95 (optional)"
-        },
-        "mode": {
-          "type": "STRING",
-          "enum": [
-            "fast",
-            "top",
-            "bottom"
-          ],
-          "description": "Optional speed or jump"
-        },
-        "untilText": {
-          "type": "STRING",
-          "description": "Keep scrolling until this text is visible (optional)"
-        }
-      },
-      "required": [
-        "direction"
-      ]
-    }
-  },
+        "required": [
+          "direction"
+        ]
+      }
+    },
   {
     "name": "pinch",
     "description": "Two-finger zoom around an element or the screen centre (maps, photos, web pages).",

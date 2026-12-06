@@ -155,24 +155,27 @@ class StepExecutor(
         }
 
         private suspend fun settleWait(maxMs: Long = 900) {
-            if (driver.turbo && maxMs <= 900) return   // turbo steps: act on the next step at once (explicit Wait-until timeouts still apply)
-            var prev = driver.root()?.signature()
-            var stable = 0L
-            var elapsed = 0L
-            while (elapsed < maxMs) {
-                currentCoroutineContext().ensureActive()
-                driver.pause(pollMs)
-                elapsed += pollMs
-                val cur = driver.root()?.signature()
-                if (cur == prev) {
-                    stable += pollMs
-                    if (stable >= settleStableMs) return
-                } else {
-                    stable = 0L
-                    prev = cur
+                    if (driver.turbo && maxMs <= 900) return   // turbo steps: act on the next step at once (explicit Wait-until timeouts still apply)
+                    var prev = driver.root()?.signature()
+                    var prevEv = driver.lastUiEventMs()
+                    var stable = 0L
+                    var elapsed = 0L
+                    while (elapsed < maxMs) {
+                        currentCoroutineContext().ensureActive()
+                        driver.pause(pollMs)
+                        elapsed += pollMs
+                        val cur = driver.root()?.signature()
+                        val curEv = driver.lastUiEventMs()
+                        if (cur == prev && curEv == prevEv) {
+                            stable += pollMs
+                            if (stable >= settleStableMs) return
+                        } else {
+                            stable = 0L
+                            prev = cur
+                            prevEv = curEv
+                        }
+                    }
                 }
-            }
-        }
 
         private suspend fun attemptStep(
             step: Step,
@@ -191,22 +194,48 @@ class StepExecutor(
                 "Opened $pkg"
             }
             StepType.TAP, StepType.LONG_PRESS, StepType.HOLD -> {
-                val m = locate(step)
-                onResolved?.invoke(step, m)
-                val before = driver.root()?.signature()
-                val pkgBefore = driver.currentPackage()
-                val ok = when (step.type) {
-                    StepType.TAP -> tapNow(m)
-                    StepType.LONG_PRESS -> (m.node?.longClick() ?: false) || driver.longPressAt(m.x, m.y)
-                    StepType.HOLD -> driver.holdAt(m.x, m.y, step.holdMs.coerceIn(200, 10_000)) || (m.node?.longClick() ?: false)
-                    else -> false
-                }
-                if (!ok) throw StepFailure("The system rejected the ${step.type.label.lowercase()} at (${m.x}, ${m.y})")
-                val changed = waitFor(minOf(step.timeoutMs, 1200)) { driver.root()?.signature() != before || driver.currentPackage() != pkgBefore }
-                if (changed == null && failOnNoEffect) throw StepFailure("${step.type.label} on ${step.target?.describe()} had no visible effect", acted = true)
-                                if (changed != null) settleWait()
-                                "${step.type.label} via ${m.how}" + if (changed == null) " (screen did not visibly change - NOT confirmed: do not tell the user it worked; read_screen and try another element or tap_coordinates before repeating)" else ""
-            }
+                            val m = locate(step)
+                            onResolved?.invoke(step, m)
+                            val before = driver.root()?.signature()
+                            val pkgBefore = driver.currentPackage()
+                            val isDouble = step.type == StepType.TAP && step.mode.equals("double", true)
+                            var usedNodeClick = false
+                            val ok = when {
+                                isDouble -> driver.doubleTapAt(m.x, m.y)
+                                step.type == StepType.TAP -> {
+                                    val (w, h) = driver.screenSize()
+                                    val node = m.node?.takeIf { it.bounds.r > it.bounds.l }
+                                    val onScreen = m.x in 1 until w && m.y in 1 until h
+                                    if (onScreen) {
+                                        if (driver.tapAt(m.x, m.y)) true
+                                        else { usedNodeClick = true; node?.click() ?: false }
+                                    } else { usedNodeClick = true; node?.click() ?: false }
+                                }
+                                step.type == StepType.LONG_PRESS -> {
+                                    val (w, h) = driver.screenSize()
+                                    val onScreen = m.x in 1 until w && m.y in 1 until h
+                                    if (onScreen) driver.longPressAt(m.x, m.y) || (m.node?.longClick() ?: false)
+                                    else (m.node?.longClick() ?: false) || driver.longPressAt(m.x, m.y)
+                                }
+                                step.type == StepType.HOLD -> driver.holdAt(m.x, m.y, step.holdMs.coerceIn(200, 10_000)) || (m.node?.longClick() ?: false)
+                                else -> false
+                            }
+                            if (!ok) throw StepFailure("The system rejected the ${step.type.label.lowercase()} at (${m.x}, ${m.y})")
+                            val checkLimit = minOf(step.timeoutMs, 1200)
+                            var changed = waitFor(if (!isDouble && step.type == StepType.TAP && !usedNodeClick && m.node != null) minOf(checkLimit, 500) else checkLimit) {
+                                driver.root()?.signature() != before || driver.currentPackage() != pkgBefore
+                            }
+                            // Escalation ladder: if a coordinate tap had no effect and we have a real node, try ACTION_CLICK before giving up.
+                            if (changed == null && !isDouble && step.type == StepType.TAP && !usedNodeClick && m.node != null) {
+                                if (m.node.click()) {
+                                    changed = waitFor(minOf(checkLimit, 700)) { driver.root()?.signature() != before || driver.currentPackage() != pkgBefore }
+                                }
+                            }
+                            if (changed == null && failOnNoEffect) throw StepFailure("${step.type.label} on ${step.target?.describe()} had no visible effect", acted = true)
+                            if (changed != null) settleWait()
+                            val lbl = if (isDouble) "Double-tap" else step.type.label
+                            "$lbl via ${m.how}" + if (changed == null) " (screen did not visibly change - NOT confirmed: do not tell the user it worked; check the attached screen or try another element/tap_coordinates)" else ""
+                        }
         StepType.IF, StepType.ELSE, StepType.END_IF, StepType.LOOP, StepType.END_LOOP, StepType.END, StepType.SET_VAR -> "Control step"
                 StepType.SUBMIT -> {
             val before = driver.root()?.signature(); val pkgBefore = driver.currentPackage()
@@ -337,66 +366,111 @@ class StepExecutor(
         return if (onScreen) driver.tapAt(m.x, m.y) || (node?.click() ?: false) else (node?.click() ?: false)
     }
 
-    /** Biggest visible scrollable area = the main list, not a small carousel or tab strip. */
-    private fun mainScrollable(root: UiNode): UiNode? = root.walk().filter { it.scrollable && it.visible }.maxByOrNull { (it.bounds.r - it.bounds.l).toLong() * (it.bounds.b - it.bounds.t) }
-
-    /**
-     * One scroll. Default: the list's own scroll action (a page at a time). With [amount] or [fast]: a drag inside the
-     * scroll area (never from the screen edges, so no pull-to-refresh / back gesture). Returns true if the content moved.
-     */
-    private suspend fun scrollOnce(dir: String, amount: Float?, fast: Boolean): Boolean {
-        val root = driver.root() ?: throw StepFailure("No window content available")
-        val sc = mainScrollable(root)
-        val before = root.signature()
-        val fwd = dir == "down" || dir == "right"
-        if (sc != null && amount == null && !fast) {
-            if (!sc.scroll(fwd)) return false   // the list itself says it is at its end; swiping now would only pull-to-refresh
-        } else {
+    /** Picks the best visible scrollable container for [dir] (or containing [target] if specified). */
+        private suspend fun mainScrollable(root: UiNode, dir: String = "down", target: com.vani.app.data.Target? = null): UiNode? {
             val (w, h) = driver.screenSize()
-            val b = sc?.bounds ?: Bounds((w * 0.05).toInt(), (h * 0.15).toInt(), (w * 0.95).toInt(), (h * 0.85).toInt())
-            val frac = (amount ?: if (fast) 0.8f else 0.55f).coerceIn(0.1f, 0.95f)
-            val dur = if (fast) 110L else 350L
-            fun cl(v: Int, lo: Int, hi: Int) = v.coerceIn(lo, hi)
+            val scrollables = root.walk().filter { it.scrollable && it.visible && it.bounds.clip(w, h).area > 0 }.toList()
+            if (target.isSet()) {
+                val m = NodeFinder.find(root, target!!, w to h)
+                if (m != null) {
+                    val containing = scrollables.filter { it.bounds.l <= m.x && m.x <= it.bounds.r && it.bounds.t <= m.y && m.y <= it.bounds.b }
+                        .minByOrNull { it.bounds.area }
+                    if (containing != null) return containing
+                }
+            }
+            val canDir = scrollables.filter {
+                when (dir) {
+                    "down" -> it.canScrollDown; "up" -> it.canScrollUp
+                    "right" -> it.canScrollRight; "left" -> it.canScrollLeft
+                    else -> true
+                }
+            }
+            val pool = canDir.ifEmpty {
+                if (dir == "left" || dir == "right") {
+                    scrollables.filter { (it.bounds.r - it.bounds.l) >= (it.bounds.b - it.bounds.t) }.ifEmpty { scrollables }
+                } else scrollables
+            }
+            return pool.maxByOrNull { it.bounds.clip(w, h).area }
+        }
+
+        /**
+         * One scroll. Tries directional accessibility scroll first when applicable, then automatically falls back to a
+         * safe-margin finger swipe (fixing WebViews, Chrome, Compose, Flutter, maps and custom lists where ACTION_SCROLL fails).
+         */
+        private suspend fun scrollOnce(dir: String, amount: Float?, fast: Boolean, container: com.vani.app.data.Target? = null): Boolean {
+            val root = driver.root()
+            val (w, h) = driver.screenSize()
+            val sc = root?.let { mainScrollable(it, dir, container) }
+            val before = root?.signature()
+            val fwd = dir == "down" || dir == "right"
+            if (sc != null && amount == null && !fast) {
+                if (sc.scrollDir(dir)) {
+                    if (waitFor(600) { driver.root()?.signature() != before } != null) return true
+                }
+            }
+            val targetBounds = if (sc != null) sc.bounds.clip(w, h)
+            else if (container.isSet() && root != null) NodeFinder.find(root, container!!, w to h)?.node?.bounds?.clip(w, h)
+            else null
+            val b = targetBounds?.takeIf { (it.r - it.l) > w * 0.15f && (it.b - it.t) > h * 0.12f }
+                ?: Bounds((w * 0.10).toInt(), (h * 0.18).toInt(), (w * 0.90).toInt(), (h * 0.84).toInt())
+            val frac = (amount ?: if (fast) 0.82f else 0.58f).coerceIn(0.12f, 0.92f)
+            val dur = if (fast) 130L else 380L
+            fun cl(v: Int, lo: Int, hi: Int) = v.coerceIn(lo, hi.coerceAtLeast(lo))
             val ok = if (dir == "up" || dir == "down") {
-                val half = ((b.b - b.t) * frac / 2).toInt(); val cy = (b.t + b.b) / 2
-                val y1 = cl(if (fwd) cy + half else cy - half, (h * 0.07).toInt(), (h * 0.93).toInt()); val y2 = cl(if (fwd) cy - half else cy + half, (h * 0.07).toInt(), (h * 0.93).toInt())
+                val topSafe = maxOf(b.t + ((b.b - b.t) * 0.14).toInt(), (h * 0.18).toInt())
+                val botSafe = minOf(b.b - ((b.b - b.t) * 0.10).toInt(), (h * 0.86).toInt())
+                val span = ((botSafe - topSafe) * frac).toInt().coerceAtLeast((h * 0.12).toInt())
+                val cy = (topSafe + botSafe) / 2
+                val yLo = cl(cy - span / 2, topSafe, botSafe)
+                val yHi = cl(cy + span / 2, topSafe, botSafe)
+                // Keep downward finger drag (scroll up) below the top 26% of screen so pull-to-refresh isn't triggered accidentally.
+                val y1 = if (fwd) yHi else maxOf(yLo, (h * 0.26).toInt().coerceAtMost(botSafe))
+                val y2 = if (fwd) yLo else yHi
                 driver.swipeBy(b.cx, y1, b.cx, y2, dur) || driver.swipe(if (fwd) "up" else "down", gentle = true)
             } else {
-                val half = ((b.r - b.l) * frac / 2).toInt(); val cx = (b.l + b.r) / 2
-                val x1 = cl(if (fwd) cx + half else cx - half, (w * 0.07).toInt(), (w * 0.93).toInt()); val x2 = cl(if (fwd) cx - half else cx + half, (w * 0.07).toInt(), (w * 0.93).toInt())
+                // Stay away from Android's left/right system edge-back gesture zones (14%..86%).
+                val leftSafe = maxOf(b.l + ((b.r - b.l) * 0.08).toInt(), (w * 0.14).toInt())
+                val rightSafe = minOf(b.r - ((b.r - b.l) * 0.08).toInt(), (w * 0.86).toInt())
+                val span = ((rightSafe - leftSafe) * frac).toInt().coerceAtLeast((w * 0.20).toInt())
+                val cx = (leftSafe + rightSafe) / 2
+                val xLo = cl(cx - span / 2, leftSafe, rightSafe)
+                val xHi = cl(cx + span / 2, leftSafe, rightSafe)
+                val x1 = if (fwd) xHi else xLo; val x2 = if (fwd) xLo else xHi
                 driver.swipeBy(x1, b.cy, x2, b.cy, dur) || driver.swipe(if (fwd) "left" else "right", gentle = true)
             }
             if (!ok) throw StepFailure("Nothing could be scrolled $dir")
+            if (root == null) { driver.settle(350); return true }
+            return waitFor(if (fast) 700 else 1100) { driver.root()?.signature() != before } != null
         }
-        return waitFor(if (fast) 700 else 1500) { driver.root()?.signature() != before } != null
-    }
 
-    private fun visibleText(root: UiNode?, q: String) = root?.walk()?.any { n -> n.visible && ((n.text?.contains(q, true) == true) || (n.contentDesc?.contains(q, true) == true)) } == true
+        private fun visibleText(root: UiNode?, q: String) = root?.walk()?.any { n -> n.visible && ((n.text?.contains(q, true) == true) || (n.contentDesc?.contains(q, true) == true)) } == true
 
-    private suspend fun scrollStep(step: Step): String {
-        val dir = (step.value ?: "down").lowercase()
-        when (step.mode?.lowercase()) {
-            "top", "bottom" -> {
-                val d = if (step.mode.equals("top", true)) "up" else "down"; var stuck = 0; var n = 0
-                while (n < 40 && stuck < 2) { n++; if (scrollOnce(d, step.amount, true)) stuck = 0 else stuck++ }
-                return "Reached the ${if (d == "up") "top" else "bottom"} after $n scrolls"
-            }
-            "until" -> {
-                val q = step.target?.text?.takeIf { it.isNotBlank() } ?: step.target?.contentDesc?.takeIf { it.isNotBlank() } ?: throw StepFailure("Scroll until needs the text to look for")
-                var stuck = 0
-                for (n in 0..25) {
-                    if (visibleText(driver.root(), q)) return "Found \"$q\"" + if (n > 0) " after $n scrolls" else ""
-                    if (scrollOnce(dir, step.amount, step.mode.equals("fast", true))) stuck = 0 else if (++stuck >= 2) break
+        private suspend fun scrollStep(step: Step): String {
+            val dir = (step.value ?: "down").lowercase()
+            val container = if (step.mode.equals("until", true)) null else step.target
+            when (step.mode?.lowercase()) {
+                "top", "bottom" -> {
+                    val d = if (step.mode.equals("top", true)) "up" else "down"; var stuck = 0; var n = 0
+                    while (n < 40 && stuck < 2) { n++; if (scrollOnce(d, step.amount, true, container)) stuck = 0 else stuck++ }
+                    return "Reached the ${if (d == "up") "top" else "bottom"} after $n scrolls"
                 }
-                throw StepFailure("Did not find \"$q\" while scrolling $dir (reached the end)")
-            }
-            else -> {
-                val moved = scrollOnce(dir, step.amount, step.mode.equals("fast", true))
-                val fwd = dir == "down" || dir == "right"
-                return if (moved) "Scrolled $dir" else "Already at the ${if (fwd) "end" else "start"}; nothing more to scroll $dir"
+                "until" -> {
+                    val q = step.target?.text?.takeIf { it.isNotBlank() } ?: step.target?.contentDesc?.takeIf { it.isNotBlank() } ?: throw StepFailure("Scroll until needs the text to look for")
+                    var stuck = 0
+                    for (n in 0..25) {
+                        val curRoot = driver.root()
+                        if (visibleText(curRoot, q) || (curRoot == null && driver.ocrFind(q) != null)) return "Found \"$q\"" + if (n > 0) " after $n scrolls" else ""
+                        if (scrollOnce(dir, step.amount, false, null)) stuck = 0 else if (++stuck >= 2) break
+                    }
+                    throw StepFailure("Did not find \"$q\" while scrolling $dir (reached the end)")
+                }
+                else -> {
+                    val moved = scrollOnce(dir, step.amount, step.mode.equals("fast", true), container)
+                    val fwd = dir == "down" || dir == "right"
+                    return if (moved) "Scrolled $dir" else "Already at the ${if (fwd) "end" else "start"}; nothing more to scroll $dir"
+                }
             }
         }
-    }
 
     private suspend fun pinchStep(step: Step): String {
         val root = driver.root() ?: throw StepFailure("No window content available")

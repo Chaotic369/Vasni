@@ -3,7 +3,16 @@ package com.vani.app.executor
 import com.vani.app.data.Target
 
 /** One numbered element from the last screen description. Lets the AI say "tap #7" instead of guessing text. */
-data class IndexedNode(val idx: Int, val target: Target, val cx: Int, val cy: Int, val label: String, val editable: Boolean)
+data class IndexedNode(
+    val idx: Int,
+    val target: Target,
+    val cx: Int,
+    val cy: Int,
+    val label: String,
+    val editable: Boolean,
+    val bounds: Bounds = Bounds(cx, cy, cx, cy),
+    val clickable: Boolean = false,
+)
 
 object ScreenIndex {
     @Volatile var last: List<IndexedNode> = emptyList()
@@ -65,37 +74,42 @@ object ScreenReader {
             if (visited++ > MAX_VISIT) return
             if (!n.visible) return
             var label = own(n)
-            val interactive = n.clickable || n.editable || n.scrollable || n.checked != null
-            var mergedKids = false
-            if (label.isEmpty() && n.clickable && !n.editable) {
-                val parts = descendantLabels(n, 3)
-                if (parts.isNotEmpty()) { label = parts.joinToString(" · ").take(80); mergedKids = true }
-            }
-            val b = n.bounds
-            val onScreen = b.r > b.l && b.b > b.t && b.r > 0 && b.l < w && b.b > 0 && b.t < h
-            if ((label.isNotEmpty() || interactive) && onScreen) {
-                if (out.size >= maxOut) omitted++ else {
-                    val idx = out.size + 1
-                    val nx = "%.2f".format(b.cx.toFloat() / w); val ny = "%.2f".format(b.cy.toFloat() / h)
-                    val id = n.viewId?.substringAfter(":id/")
-                    val flags = buildList {
-                        if (n.focused) { add("focused"); if (n.editable) focusLabel = label.ifEmpty { "input" } }
-                        n.checked?.let { add(if (it) "checked" else "unchecked") }
-                        if (!n.enabled) add("disabled")
-                        if (n.editable && n.showingHint) add("empty")
-                        if (n.scrollable) add((if (n.canScrollBack) "↑" else "") + (if (n.canScrollFwd) "↓" else "") + "scroll")
-                    }
-                    val shown = if (n.password) "" else label
-                    sb.append("#$idx [${role(n)}]")
-                    if (shown.isNotEmpty()) sb.append(" \"$shown\"")
-                    if (!id.isNullOrBlank()) sb.append(" id=$id")
-                    sb.append(" @$nx,$ny")
-                    if (flags.isNotEmpty()) sb.append(" ").append(flags.joinToString(","))
-                    sb.append('\n')
-                    out += IndexedNode(idx, Target(viewId = n.viewId, text = shown.ifEmpty { null }, contentDesc = n.contentDesc?.takeIf { it.isNotBlank() },
-                        relX = b.cx.toFloat() / w, relY = b.cy.toFloat() / h), b.cx, b.cy, shown, n.editable)
-                }
-            }
+                        val interactive = n.clickable || n.longClickable || n.editable || n.scrollable || n.checked != null
+                        var mergedKids = false
+                        if (label.isEmpty() && (n.clickable || n.longClickable) && !n.editable) {
+                            val parts = descendantLabels(n, 3)
+                            if (parts.isNotEmpty()) { label = parts.joinToString(" · ").take(80); mergedKids = true }
+                        }
+                        val rawB = n.bounds
+                        val onScreen = rawB.r > rawB.l && rawB.b > rawB.t && rawB.r > 0 && rawB.l < w && rawB.b > 0 && rawB.t < h
+                        val b = if (onScreen) rawB.clip(w, h) else rawB
+                        if ((label.isNotEmpty() || interactive) && onScreen) {
+                            if (out.size >= maxOut) omitted++ else {
+                                val idx = out.size + 1
+                                val nx = "%.2f".format(b.cx.toFloat() / w); val ny = "%.2f".format(b.cy.toFloat() / h)
+                                val id = n.viewId?.substringAfter(":id/")
+                                val flags = buildList {
+                                    if (n.focused) { add("focused"); if (n.editable) focusLabel = label.ifEmpty { "input" } }
+                                    n.checked?.let { add(if (it) "checked" else "unchecked") }
+                                    if (!n.enabled) add("disabled")
+                                    if (n.editable && n.showingHint) add("empty")
+                                    if (n.scrollable) {
+                                        val arrows = (if (n.canScrollUp) "↑" else "") + (if (n.canScrollDown) "↓" else "") +
+                                            (if (n.canScrollLeft) "←" else "") + (if (n.canScrollRight) "→" else "")
+                                        add("${arrows}scroll")
+                                    }
+                                }
+                                val shown = if (n.password) "" else label
+                                sb.append("#$idx [${role(n)}]")
+                                if (shown.isNotEmpty()) sb.append(" \"$shown\"")
+                                if (!id.isNullOrBlank()) sb.append(" id=$id")
+                                sb.append(" @$nx,$ny")
+                                if (flags.isNotEmpty()) sb.append(" ").append(flags.joinToString(","))
+                                sb.append('\n')
+                                out += IndexedNode(idx, Target(viewId = n.viewId, text = shown.ifEmpty { null }, contentDesc = n.contentDesc?.takeIf { it.isNotBlank() },
+                                    relX = b.cx.toFloat() / w, relY = b.cy.toFloat() / h), b.cx, b.cy, shown, n.editable, b, n.clickable || n.longClickable || n.checked != null)
+                            }
+                        }
             if (!mergedKids) for (c in n.children) visit(c)
         }
         visit(root)

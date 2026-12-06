@@ -355,7 +355,7 @@ LOCAL VOICE MODE: your words are read aloud by a text-to-speech engine, so reply
                 if (res.calls.isEmpty()) return
                 val outs = ArrayList<Triple<FnCall, Boolean, String>>()
                 for (c in res.calls) { val (ok, note) = live.runLocalTool(c.name, c.args); outs += Triple(c, ok, note) }
-                val screen = live.screenForCalls(res.calls.map { it.name to it.args })
+                val screen = live.screenForCalls(res.calls.map { it.name to it.args }, forceShot = outs.any { !it.second })
                 val shot = live.localShot; live.localShot = null
                 history += buildJsonObject {
                     put("role", "user")

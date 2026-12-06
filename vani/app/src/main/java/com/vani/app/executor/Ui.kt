@@ -7,6 +7,13 @@ import com.vani.app.data.Target
 data class Bounds(val l: Int, val t: Int, val r: Int, val b: Int) {
     val cx get() = (l + r) / 2
     val cy get() = (t + b) / 2
+    val area get() = (r - l).coerceAtLeast(0).toLong() * (b - t).coerceAtLeast(0).toLong()
+    /** Clips bounds to the visible screen so partially off-screen cards still tap inside the viewport. */
+    fun clip(w: Int, h: Int): Bounds {
+        val nl = l.coerceIn(0, w); val nt = t.coerceIn(0, h)
+        val nr = r.coerceIn(0, w); val nb = b.coerceIn(0, h)
+        return if (nr > nl && nb > nt) Bounds(nl, nt, nr, nb) else this
+    }
 }
 
 /** Abstraction over AccessibilityNodeInfo so the executor can be tested with a fake tree. */
@@ -21,6 +28,7 @@ interface UiNode {
     val children: List<UiNode>
     val className: String? get() = null
     val clickable: Boolean get() = false
+    val longClickable: Boolean get() = false
     /** null = not a checkable control. */
     val checked: Boolean? get() = null
     val focused: Boolean get() = false
@@ -30,6 +38,10 @@ interface UiNode {
     val showingHint: Boolean get() = false
     val canScrollFwd: Boolean get() = scrollable
     val canScrollBack: Boolean get() = scrollable
+    val canScrollUp: Boolean get() = canScrollBack
+    val canScrollDown: Boolean get() = canScrollFwd
+    val canScrollLeft: Boolean get() = false
+    val canScrollRight: Boolean get() = false
     fun selectRange(start: Int, end: Int): Boolean = false
     fun copy(): Boolean = false
     fun cut(): Boolean = false
@@ -38,6 +50,8 @@ interface UiNode {
     fun longClick(): Boolean
     fun setText(value: String): Boolean
     fun scroll(forward: Boolean): Boolean
+    /** Directional scroll (up/down/left/right); falls back to forward/backward. */
+    fun scrollDir(direction: String): Boolean = scroll(direction == "down" || direction == "right")
     /** Fires the keyboard's Enter/Search action on this field (Android 11+). */
     fun imeEnter(): Boolean = false
 }
@@ -47,6 +61,7 @@ interface ScreenDriver {
     suspend fun currentPackage(): String?
     suspend fun screenSize(): Pair<Int, Int>
     suspend fun tapAt(x: Int, y: Int): Boolean
+        suspend fun doubleTapAt(x: Int, y: Int): Boolean = tapAt(x, y) && tapAt(x, y)
         suspend fun longPressAt(x: Int, y: Int): Boolean
         suspend fun holdAt(x: Int, y: Int, durationMs: Long = 700): Boolean = longPressAt(x, y)
         suspend fun swipe(direction: String, gentle: Boolean = false): Boolean
@@ -59,6 +74,8 @@ interface ScreenDriver {
         suspend fun settle(ms: Long) = pause(ms)
         /** Turbo steps: skip the wait-for-screen-to-go-still after each action. */
         val turbo: Boolean get() = false
+        /** Timestamp of the last external accessibility UI event (0 if unavailable). */
+        fun lastUiEventMs(): Long = 0L
         /** Indexed, role-tagged text view of the screen for the AI (see [ScreenReader]). */
         suspend fun snapshot(): String = ScreenReader.describe(this)
         /** Two-finger gesture around (cx, cy). zoomIn = fingers move apart. */
@@ -67,6 +84,12 @@ interface ScreenDriver {
         suspend fun swipeBy(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean = false
         /** Long-press at (x1,y1) for [holdMs], then drag to (x2,y2) over [moveMs]: the gesture that picks up an item for drag and drop. */
         suspend fun dragHold(x1: Int, y1: Int, x2: Int, y2: Int, holdMs: Long, moveMs: Long): Boolean = false
+        /** Full lift -> multi-waypoint drag -> settle-drop gesture. */
+        suspend fun dragDrop(points: List<Pair<Int, Int>>, holdMs: Long = 0L, moveMs: Long = 450L, dropHoldMs: Long = 0L): Boolean {
+            if (points.size < 2) return false
+            val (x1, y1) = points.first(); val (x2, y2) = points.last()
+            return if (holdMs > 0) dragHold(x1, y1, x2, y2, holdMs, moveMs) else swipeBy(x1, y1, x2, y2, moveMs)
+        }
         /** home, back, recents, notifications, quick_settings, power_dialog, lock_screen, screenshot, split_screen, all_apps, dismiss_shade */
         suspend fun global(action: String): Boolean = false
         /** System settings and device controls (brightness, volume, flashlight, wifi...). Returns a note; throws [StepFailure]. */
@@ -94,25 +117,46 @@ fun UiNode.signature(): Int = walk().fold(17) { h, n -> 31 * h + (n.text ?: "").
 data class Match(val node: UiNode?, val x: Int, val y: Int, val how: String)
 
 object NodeFinder {
-    /** viewId -> text -> contentDescription -> relative position. */
+    /** viewId -> exact text/desc -> partial text/desc -> relative position, always preferring visible on-screen interactive nodes. */
     fun find(root: UiNode, t: Target, screen: Pair<Int, Int>): Match? {
+        val (w, h) = screen
         val all = root.walk().toList()
+        fun onScreen(n: UiNode) = n.visible && n.bounds.r > n.bounds.l && n.bounds.b > n.bounds.t && n.bounds.r > 0 && n.bounds.l < w && n.bounds.b > 0 && n.bounds.t < h
+        fun pick(cands: List<UiNode>): UiNode? = cands.minWithOrNull(compareBy(
+            { if (onScreen(it)) 0 else if (it.visible) 1 else 2 },
+            { if (it.enabled) 0 else 1 },
+            { if (it.clickable || it.editable || it.checked != null || it.longClickable) 0 else 1 },
+            { if (it.bounds.area > 0) it.bounds.area else Long.MAX_VALUE },
+        ))
+        fun toMatch(n: UiNode, how: String): Match {
+            val c = n.bounds.clip(w, h)
+            return Match(n, c.cx, c.cy, how)
+        }
         t.viewId?.takeIf { it.isNotBlank() }?.let { id ->
             val short = id.substringAfter(":id/")
-            all.firstOrNull { it.viewId == id } ?: all.firstOrNull { n -> n.viewId?.endsWith(":id/$short") == true }
-        }?.let { return Match(it, it.bounds.cx, it.bounds.cy, "view id") }
-        t.text?.takeIf { it.isNotBlank() }?.let { s ->
-            (all.firstOrNull { it.text.equals(s, true) } ?: all.firstOrNull { it.text?.contains(s, true) == true })
-        }?.let { return Match(it, it.bounds.cx, it.bounds.cy, "text") }
-        t.contentDesc?.takeIf { it.isNotBlank() }?.let { s ->
-            (all.firstOrNull { it.contentDesc.equals(s, true) } ?: all.firstOrNull { it.contentDesc?.contains(s, true) == true })
-        }?.let { return Match(it, it.bounds.cx, it.bounds.cy, "description") }
+            pick(all.filter { it.viewId == id }) ?: pick(all.filter { n -> n.viewId?.endsWith(":id/$short") == true })
+        }?.let { return toMatch(it, "view id") }
+
+        val txt = t.text?.takeIf { it.isNotBlank() }
+        val desc = t.contentDesc?.takeIf { it.isNotBlank() }
+        // Exact matches across text and description win before any substring match (so desc="Search" beats text="Search settings").
+        if (txt != null) pick(all.filter { it.text.equals(txt, true) })?.let { return toMatch(it, "text") }
+        if (desc != null) pick(all.filter { it.contentDesc.equals(desc, true) })?.let { return toMatch(it, "description") }
+        if (txt != null) {
+            (pick(all.filter { it.text?.startsWith(txt, true) == true }) ?: pick(all.filter { it.text?.contains(txt, true) == true }))
+                ?.let { return toMatch(it, "text") }
+        }
+        if (desc != null) {
+            (pick(all.filter { it.contentDesc?.startsWith(desc, true) == true }) ?: pick(all.filter { it.contentDesc?.contains(desc, true) == true }))
+                ?.let { return toMatch(it, "description") }
+        }
         if (t.relX != null && t.relY != null) {
-            val x = (t.relX * screen.first).toInt(); val y = (t.relY * screen.second).toInt()
+            val x = (t.relX * w).toInt().coerceIn(1, (w - 2).coerceAtLeast(1))
+            val y = (t.relY * h).toInt().coerceIn(1, (h - 2).coerceAtLeast(1))
             val under = all.filter { it.visible && it.bounds.l <= x && x <= it.bounds.r && it.bounds.t <= y && y <= it.bounds.b }
             // Smallest visible node under the point (a hidden or off-screen node behind it must never win).
-            val hit = under.filter { it.clickable || it.checked != null }.minByOrNull { (it.bounds.r - it.bounds.l).toLong() * (it.bounds.b - it.bounds.t) }
-                ?: under.minByOrNull { (it.bounds.r - it.bounds.l).toLong() * (it.bounds.b - it.bounds.t) }
+            val hit = under.filter { it.clickable || it.checked != null || it.editable || it.longClickable }.minByOrNull { it.bounds.area }
+                ?: under.minByOrNull { it.bounds.area }
             return Match(hit, x, y, "position")
         }
         return null
