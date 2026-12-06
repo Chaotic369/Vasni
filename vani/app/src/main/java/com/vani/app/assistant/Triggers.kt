@@ -163,6 +163,13 @@ COMPOUND TASKS: one request can hold several steps. Do them all in one go, in or
 - send the newest photo or video: send_media with kind photo or video.
 - message a person: whatsapp_message with contact and text.
 - WhatsApp group with named people, some of them admin, and a first message: launch_app WhatsApp; open the menu on the chats screen (read_screen to find it) and choose New group; search each member by name (type_text into the search field) and tap the contact so it is ticked; tap Next; type the group name into the subject field and tap Create; open the group info, then for each person to make admin open them and choose Make group admin (confirm the dialog); go back to the group chat, type the message and send it (press_key ENTER if there is no Send button). Read the screen before each step and fix small differences yourself. If someone is not found, say so and carry on with the others.
+- COMPLEX WEBSITES & APPS (browsers, WebViews, booking/rail/shopping/banking portals, dense tables):
+  1) Dismiss blocking popups, ads or cookie banners first (tap X / Close / Skip / Accept using the Set-of-Mark screenshot, or global_action back) before touching the page underneath.
+  2) Autocomplete inputs (From/To stations, cities, search dropdowns): after type_text, look for the suggestion dropdown on the attached screen and tap the matching suggestion BEFORE tapping Search/Submit.
+  3) Elements marked behind_keyboard: press_key BACK to hide the keyboard before tapping them if needed.
+  4) Loading spinners (loading=true or Loading/Fetching text): call wait_until(condition="settled", timeoutMs=6000) instead of re-tapping.
+  5) Download / save an image (e.g. "search X and download an image"): prefer open_url("https://www.google.com/search?tbm=isch&q=<query>") directly in Chrome; tap a photo thumbnail to open the large preview first (never long-press the small grid caption), long-press the centre of the preview image with hold_element (or hold coordinates from the Set-of-Mark screenshot), then tap "Download image" (and "Download again" if asked).
+  6) Browser & WebView screens automatically include an annotated Set-of-Mark screenshot (#numbers + 0.0-1.0 edge rulers): use it to align dense table rows, icons and buttons instead of guessing.
 - If one step cannot be done, say which step, then finish the rest.
 DONE MEANS VERIFIED: say a task is done only when the last tool result had ok=true and does not say NOT confirmed, and the attached screen (or the control tool's result text) shows the effect. Otherwise say plainly what you could not confirm and try another way; never say done, ho gaya or kar diya on a guess.
 When you finish a task, say so in one short sentence. If the user says stop or goodbye, call end_session."""
@@ -998,50 +1005,59 @@ When you finish a task, say so in one short sentence. If the user says stop or g
     }
 
     @Volatile private var lastScreenSig = ""
-    /** Time until which Vani's own voice is still coming out of the speaker; the microphone is not streamed meanwhile, so the voice is not heard as an interruption. */
-    @Volatile private var playingUntil = 0L
+        @Volatile private var unchangedStreak = 0
+        /** Time until which Vani's own voice is still coming out of the speaker; the microphone is not streamed meanwhile, so the voice is not heard as an interruption. */
+        @Volatile private var playingUntil = 0L
 
-    /**
-     * The numbered screen list sent back with every tool result and with every local-mode request.
-     * It waits until the screen has stopped changing (two identical reads in a row, at most ~1.5 s) so the model never sees a half-loaded
-     * screen, says whether the screen changed since the model last saw it, and on canvas/video/game/image screens attaches a real
-     * screenshot plus its OCR text on its own.
-     */
-    internal suspend fun screenAfter(hasLook: Boolean, quick: Boolean = false, forceShot: Boolean = false): String {
-            val svc = VaniAccessibilityService.instance
-            val drv = svc?.driver()
-            var screen = ""
-            var prev: String? = null; var sig = ""
-            val deadline = System.currentTimeMillis() + 900
-            var tries = 0
-            while (true) {
-                screen = runCatching { drv?.snapshot().orEmpty() }.getOrDefault("")
-                tries++
-                sig = screen.lines().drop(1).joinToString("\n")   // the first line (battery, keyboard...) may tick; the elements decide
-                val evQuiet = drv == null || (System.currentTimeMillis() - drv.lastUiEventMs()) >= 140
-                if (quick || (prev != null && sig == prev && evQuiet)) break   // quick: the executor already waited for the screen to settle
-                prev = sig
-                if (drv == null || tries >= 5 || System.currentTimeMillis() > deadline) break
-                delay(80)
-            }
-            val changed = sig != lastScreenSig; lastScreenSig = sig
-            val sparse = ScreenIndex.last.size < 6
-            if (svc != null && drv != null && (sparse || forceShot) && !hasLook) {
-                val (sw, sh) = runCatching { drv.screenSize() }.getOrDefault(1 to 1)
-                val bmp = runCatching { ScreenOcr.screenshot(svc) }.getOrNull()
-                if (sparse) {
-                    val ocr = if (bmp != null) runCatching { ScreenOcr.lines(bmp) }.getOrDefault(emptyList()) else runCatching { drv.ocrLines() }.getOrDefault(emptyList())
-                    if (ocr.isNotEmpty()) screen += "OCR text (few accessibility nodes on this screen):\n" + ocr.take(40).joinToString("\n") { "\"${it.text}\" @%.2f,%.2f".format(it.cx.toFloat() / sw, it.cy.toFloat() / sh) } + "\n"
+        /**
+         * The numbered screen list sent back with every tool result and with every local-mode request.
+         * It waits until the screen has stopped changing (two identical reads in a row, at most ~1.5 s) so the model never sees a half-loaded
+         * screen, says whether the screen changed since the model last saw it, and on sparse, browser/WebView, or stuck screens attaches
+         * an annotated Set-of-Mark screenshot automatically.
+         */
+        internal suspend fun screenAfter(hasLook: Boolean, quick: Boolean = false, forceShot: Boolean = false): String {
+                val svc = VaniAccessibilityService.instance
+                val drv = svc?.driver()
+                var screen = ""
+                var prev: String? = null; var sig = ""
+                val startMs = System.currentTimeMillis()
+                var tries = 0
+                while (true) {
+                    screen = runCatching { drv?.snapshot().orEmpty() }.getOrDefault("")
+                    tries++
+                    sig = screen.lines().drop(1).joinToString("\n")   // the first line (battery, keyboard...) may tick; the elements decide
+                    val evQuiet = drv == null || (System.currentTimeMillis() - drv.lastUiEventMs()) >= 140
+                    val maxWait = if (ScreenIndex.hasLoader) 1500L else 900L
+                    val maxTries = if (ScreenIndex.hasLoader) 8 else 5
+                    if ((quick && !ScreenIndex.hasLoader) || (prev != null && sig == prev && evQuiet && !ScreenIndex.hasLoader)) break
+                    prev = sig
+                    if (drv == null || tries >= maxTries || System.currentTimeMillis() - startMs > maxWait) break
+                    delay(if (ScreenIndex.hasLoader) 150 else 80)
                 }
-                val annotated = if (bmp != null) runCatching { ScreenOcr.annotate(bmp, ScreenIndex.last, sw, sh) }.getOrDefault(bmp) else null
-                val b64 = if (annotated != null) runCatching { ScreenOcr.jpegBase64(annotated) }.getOrNull() else null
-                if (b64 != null) {
-                    if (localMode) localShot = b64 else ws?.send("""{"realtimeInput":{"video":{"data":"$b64","mimeType":"image/jpeg"}}}""")
-                    screen += "(An annotated Set-of-Mark screenshot with #numbers and 0.0-1.0 edge rulers was attached automatically: inspect it before acting.)\n"
+                val changed = sig != lastScreenSig; lastScreenSig = sig
+                unchangedStreak = if (changed) 0 else unchangedStreak + 1
+                val sparse = ScreenIndex.last.size < 6
+                val pkg = runCatching { drv?.currentPackage().orEmpty().lowercase() }.getOrDefault("")
+                val isWeb = ScreenIndex.hasWebView || pkg.contains("chrome") || pkg.contains("browser") || pkg.contains("firefox") || pkg.contains("brave") || pkg.contains("edge") || pkg.contains("opera") || pkg.contains("webview")
+                if (svc != null && drv != null && (sparse || forceShot || isWeb || unchangedStreak >= 2) && !hasLook) {
+                    val (sw, sh) = runCatching { drv.screenSize() }.getOrDefault(1 to 1)
+                    val bmp = runCatching { ScreenOcr.screenshot(svc) }.getOrNull()
+                    if (sparse) {
+                        val ocr = if (bmp != null) runCatching { ScreenOcr.lines(bmp) }.getOrDefault(emptyList()) else runCatching { drv.ocrLines() }.getOrDefault(emptyList())
+                        if (ocr.isNotEmpty()) screen += "OCR text (few accessibility nodes on this screen):\n" + ocr.take(40).joinToString("\n") { "\"${it.text}\" @%.2f,%.2f".format(it.cx.toFloat() / sw, it.cy.toFloat() / sh) } + "\n"
+                    }
+                    val annotated = if (bmp != null) runCatching { ScreenOcr.annotate(bmp, ScreenIndex.last, sw, sh) }.getOrDefault(bmp) else null
+                    val b64 = if (annotated != null) runCatching { ScreenOcr.jpegBase64(annotated) }.getOrNull() else null
+                    if (b64 != null) {
+                        if (localMode) localShot = b64 else ws?.send("""{"realtimeInput":{"video":{"data":"$b64","mimeType":"image/jpeg"}}}""")
+                        screen += "(An annotated Set-of-Mark screenshot with #numbers and 0.0-1.0 edge rulers was attached automatically: inspect it before acting.)\n"
+                    }
                 }
+                if (unchangedStreak >= 2 && !localMode) {
+                    screen += "(Screen unchanged twice in a row: change strategy, dismiss any popup/keyboard, scroll, or use the annotated screenshot.)\n"
+                }
+                return "screen_changed=$changed\n$screen"
             }
-            return "screen_changed=$changed\n$screen"
-        }
 
         /** The screen text that goes back with a batch of tool results: nothing for pure controls, one read when the executor already settled, a settled read otherwise. */
         internal suspend fun screenForCalls(calls: List<Pair<String, JsonObject>>, forceShot: Boolean = false): String {

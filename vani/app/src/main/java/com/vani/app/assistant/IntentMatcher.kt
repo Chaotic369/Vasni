@@ -30,8 +30,9 @@ class IntentMatcher(
         val OPEN_RX = Regex("^(open|launch|start|switch to)\\s+(.+)$")
         val OPEN_LEAD = Regex("^(the|my|app|application)\\s+")
         val OPEN_TAIL = Regex("\\s+app$")
-        val VAR_RX = Regex("\\{([^}]+)\\}")
-        val ON_APP = Regex("^(?:on\\s+)?(?:whatsapp|wa)\\s+(?:to\\s+)?", RegexOption.IGNORE_CASE)
+                val OPEN_COMPOUND = Regex("\\b(and|then|search|find|check|download|save|play|scroll|tap|click|type|send|book|order|watch|show|read|message|call|go|for|about|from|into)\\b")
+                val VAR_RX = Regex("\\{([^}]+)\\}")
+                val ON_APP = Regex("^(?:on\\s+)?(?:whatsapp|wa)\\s+(?:to\\s+)?", RegexOption.IGNORE_CASE)
     }
     private val rxCache = java.util.concurrent.ConcurrentHashMap<String, Regex>()
     private fun norm(s: String) = s.lowercase().replace(NON_WORD, " ").replace(SPACES, " ").trim()
@@ -85,13 +86,17 @@ class IntentMatcher(
                 }
         // 2c. built-in phone controls: volume, flashlight, wifi, screenshot, timers...
         LocalControls.match(c)?.let { return it }
-        // 3. "open <app>"
-        OPEN_RX.find(c)?.let { m ->
-            val q = m.groupValues[2].replace(OPEN_LEAD, "").replace(OPEN_TAIL, "").trim()
-            (apps.firstOrNull { norm(it.label) == q } ?: apps.firstOrNull { norm(it.label).startsWith(q) } ?: apps.firstOrNull { it.packageName == q }
-                ?: fuzzyPick(q, apps) { listOf(it.label) })
-                ?.let { return LocalIntent.OpenApp(it) }
-        }
+        // 3. "open <app>" (only when the utterance is just an app launch, never a compound command like "open Chrome search ...")
+                OPEN_RX.find(c)?.let { m ->
+                    val q = m.groupValues[2].replace(OPEN_LEAD, "").replace(OPEN_TAIL, "").trim()
+                    val direct = apps.firstOrNull { norm(it.label) == q }
+                        ?: apps.firstOrNull { norm(it.label).startsWith(q) }
+                        ?: apps.firstOrNull { it.packageName == q }
+                    val hit = direct ?: if (q.split(' ').size <= 3 && !OPEN_COMPOUND.containsMatchIn(q)) {
+                        fuzzyPick(q, apps) { listOf(it.label) }?.takeIf { q.length <= norm(it.label).length + 5 }
+                    } else null
+                    hit?.let { return LocalIntent.OpenApp(it) }
+                }
         return LocalIntent.None
     }
 

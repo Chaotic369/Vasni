@@ -194,10 +194,20 @@ class StepExecutor(
                 "Opened $pkg"
             }
             StepType.TAP, StepType.LONG_PRESS, StepType.HOLD -> {
-                            val m = locate(step)
-                            onResolved?.invoke(step, m)
-                            val before = driver.root()?.signature()
-                            val pkgBefore = driver.currentPackage()
+                                        var m = locate(step)
+                                        // If a non-input target is hidden behind an open soft keyboard, dismiss the keyboard first and re-locate so the tap never hits a key.
+                                        val kbTop = driver.keyboardTop()
+                                        val (_, sh) = driver.screenSize()
+                                        val named = !step.target?.text.isNullOrBlank() || !step.target?.contentDesc.isNullOrBlank() || !step.target?.viewId.isNullOrBlank()
+                                        if (named && kbTop < sh && m.y >= kbTop && m.node?.editable != true) {
+                                            if (driver.back()) {
+                                                driver.settle(350)
+                                                m = runCatching { locate(step) }.getOrDefault(m)
+                                            }
+                                        }
+                                        onResolved?.invoke(step, m)
+                                        val before = driver.root()?.signature()
+                                        val pkgBefore = driver.currentPackage()
                             val isDouble = step.type == StepType.TAP && step.mode.equals("double", true)
                             var usedNodeClick = false
                             val ok = when {
@@ -255,29 +265,45 @@ class StepExecutor(
             driver.settle(600); "Searched the web"
         }
         StepType.SET_TEXT -> {
-                    val value = step.value ?: ""
-                    val append = step.mode.equals("append", true)
-                    var used: UiNode? = null
-                    // Re-find, set and verify on every poll: the field may still be animating in or be replaced right after a tap (e.g. WhatsApp search).
-                    // Field choice: the target, else the focused input, else the first visible input.
-                    val ok = waitFor(maxOf(step.timeoutMs, 4000)) {
-                        val root = driver.root() ?: return@waitFor null
-                        val m = step.target.takeIf { it.isSet() }?.let { NodeFinder.find(root, it, driver.screenSize()) }
-                        val n = m?.node?.takeIf { it.editable }
-                            ?: root.walk().firstOrNull { it.editable && it.focused && !it.password }
-                            ?: root.walk().firstOrNull { it.editable && !it.password && it.visible }
-                            ?: return@waitFor null
-                        if (n.password) throw StepFailure("Refusing to set text in a password field")
-                        val full = (if (append && !n.showingHint) (n.text ?: "") else "") + value
-                        if (!n.setText(full)) return@waitFor null
-                        driver.settle(250)
-                        used = n
-                        // verify without ever logging the text
-                        if (full.isEmpty() || driver.root()?.walk()?.any { it.editable && it.text?.contains(value) == true } == true) true else null
-                    } ?: throw StepFailure("Text was not accepted by the field")
-                    used?.let { onResolved?.invoke(step, Match(it, it.bounds.cx, it.bounds.cy, "text field")) }
-                    "Text set (${value.length} chars)"
-                }
+                            val value = step.value ?: ""
+                            val append = step.mode.equals("append", true)
+                            var used: UiNode? = null
+                            var tappedFocus = false
+                            // Re-find, focus, set (with clipboard-paste fallback for React/WebView forms) and verify on every poll.
+                            // Field choice: the target, else the focused input, else the first visible input.
+                            val ok = waitFor(maxOf(step.timeoutMs, 4000)) {
+                                val root = driver.root() ?: return@waitFor null
+                                val size = driver.screenSize()
+                                val m = step.target.takeIf { it.isSet() }?.let { NodeFinder.find(root, it, size) }
+                                val n = m?.node?.takeIf { it.editable }
+                                    ?: root.walk().firstOrNull { it.editable && it.focused && !it.password }
+                                    ?: root.walk().firstOrNull { it.editable && !it.password && it.visible }
+                                    ?: return@waitFor null
+                                if (n.password) throw StepFailure("Refusing to set text in a password field")
+                                if (!n.focused && !tappedFocus && n.bounds.area > 0) {
+                                    tappedFocus = true
+                                    val c = n.bounds.clip(size.first, size.second)
+                                    runCatching { driver.tapAt(c.cx, c.cy) }
+                                    driver.settle(150)
+                                }
+                                val full = (if (append && !n.showingHint) (n.text ?: "") else "") + value
+                                fun verified(): Boolean = full.isEmpty() ||
+                                    driver.root()?.walk()?.any { it.editable && (it.text?.contains(value, true) == true || it.text?.contains(full, true) == true) } == true
+                                val setOk = n.setText(full)
+                                if (setOk) {
+                                    driver.settle(250)
+                                    if (verified()) { used = n; return@waitFor true }
+                                }
+                                // Fallback for JS/React/WebView inputs that ignore ACTION_SET_TEXT or silently discard it.
+                                if (n.pasteText(full)) {
+                                    driver.settle(250)
+                                    if (verified()) { used = n; return@waitFor true }
+                                }
+                                null
+                            } ?: throw StepFailure("Text was not accepted by the field")
+                            used?.let { onResolved?.invoke(step, Match(it, it.bounds.cx, it.bounds.cy, "text field")) }
+                            "Text set (${value.length} chars)"
+                        }
         StepType.SCROLL -> scrollStep(step)
         StepType.PINCH -> pinchStep(step)
         StepType.SELECT_TEXT -> selectTextStep(step)

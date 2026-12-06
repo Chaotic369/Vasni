@@ -47,9 +47,11 @@ interface UiNode {
     fun cut(): Boolean = false
     fun paste(): Boolean = false
     fun click(): Boolean
-    fun longClick(): Boolean
-    fun setText(value: String): Boolean
-    fun scroll(forward: Boolean): Boolean
+        fun longClick(): Boolean
+        fun setText(value: String): Boolean
+        /** Clipboard-paste fallback for React/Angular/WebView inputs that ignore ACTION_SET_TEXT. */
+        fun pasteText(value: String): Boolean = false
+        fun scroll(forward: Boolean): Boolean
     /** Directional scroll (up/down/left/right); falls back to forward/backward. */
     fun scrollDir(direction: String): Boolean = scroll(direction == "down" || direction == "right")
     /** Fires the keyboard's Enter/Search action on this field (Android 11+). */
@@ -75,8 +77,10 @@ interface ScreenDriver {
         /** Turbo steps: skip the wait-for-screen-to-go-still after each action. */
         val turbo: Boolean get() = false
         /** Timestamp of the last external accessibility UI event (0 if unavailable). */
-        fun lastUiEventMs(): Long = 0L
-        /** Indexed, role-tagged text view of the screen for the AI (see [ScreenReader]). */
+                fun lastUiEventMs(): Long = 0L
+                /** Top Y pixel of the visible soft keyboard window, or Int.MAX_VALUE when closed. */
+                suspend fun keyboardTop(): Int = Int.MAX_VALUE
+                /** Indexed, role-tagged text view of the screen for the AI (see [ScreenReader]). */
         suspend fun snapshot(): String = ScreenReader.describe(this)
         /** Two-finger gesture around (cx, cy). zoomIn = fingers move apart. */
         suspend fun pinch(zoomIn: Boolean, cx: Int, cy: Int, span: Int, durationMs: Long = 450): Boolean = false

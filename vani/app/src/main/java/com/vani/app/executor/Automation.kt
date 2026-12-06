@@ -132,8 +132,8 @@ object ScreenOcr {
                 canvas.drawText(lbl, 6f, ty + rulerTxt.textSize / 2f - 2f, rulerTxt)
             }
 
-            // Prioritize interactive nodes so Set-of-Mark stays crisp and uncluttered.
-            val picked = (nodes.filter { it.clickable || it.editable } + nodes.filter { !it.clickable && !it.editable }).take(60)
+            // Prioritize visible interactive & image nodes so Set-of-Mark stays crisp on dense web pages and image grids.
+                        val picked = (nodes.filter { (it.clickable || it.editable) && it.bounds.area > 0 } + nodes.filter { !it.clickable && !it.editable && it.bounds.area > 0 }).take(80)
             val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f }
             val tagBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
             val tagTxt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = (out.width * 0.026f).coerceIn(16f, 26f); typeface = Typeface.DEFAULT_BOLD }

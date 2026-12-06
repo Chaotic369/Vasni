@@ -60,12 +60,25 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
         val c = ctx ?: return false
         if (!ClipboardPaste.copy(c, value)) return false
         n.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
-            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
-            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, n.text?.length ?: 0)
-        })
-        return n.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-    }
-    override fun imeEnter(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, n.text?.length ?: 0)
+                })
+                return n.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            }
+            override fun pasteText(value: String): Boolean {
+                val c = ctx ?: return false
+                if (!ClipboardPaste.copy(c, value)) return false
+                n.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                val len = if (showingHint) 0 else (n.text?.length ?: 0)
+                if (len > 0) {
+                    n.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, len)
+                    })
+                }
+                return n.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            }
+            override fun imeEnter(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
     override fun scroll(forward: Boolean) = n.performAction(if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
         override fun scrollDir(direction: String): Boolean {
             val specific = when (direction.lowercase()) {
@@ -193,7 +206,14 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
             }
 
             override suspend fun screenSize(): Pair<Int, Int> = realScreenSize()
-            override fun lastUiEventMs(): Long = this@VaniAccessibilityService.lastUiEventMs
+                        override fun lastUiEventMs(): Long = this@VaniAccessibilityService.lastUiEventMs
+                        override suspend fun keyboardTop(): Int {
+                            val kb = runCatching {
+                                windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                            }.getOrNull() ?: return Int.MAX_VALUE
+                            val r = Rect(); kb.getBoundsInScreen(r)
+                            return if (r.height() > 50 && r.top > 0) r.top else Int.MAX_VALUE
+                        }
 
             override suspend fun tapAt(x: Int, y: Int): Boolean {
                 val (w, h) = realScreenSize()
