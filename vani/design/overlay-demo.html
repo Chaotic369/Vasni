@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Vani overlay designer</title>
+<style>
+:root{--bg:#f6f4fb;--card:#fff;--tx:#1d1630;--mu:#6b6280;--bd:#ddd6ee;--ac:#6d28d9;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14101f;--card:#1e1830;--tx:#efeaff;--mu:#a89fc2;--bd:#352c52;--ac:#a78bfa}}
+:root[data-theme="dark"]{--bg:#14101f;--card:#1e1830;--tx:#efeaff;--mu:#a89fc2;--bd:#352c52;--ac:#a78bfa}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:14px}
+h1{font-size:20px;font-weight:500;margin:4px 0 2px}
+p.s{margin:0 0 12px;color:var(--mu);font-size:13px}
+#phone{position:relative;width:100%;max-width:340px;height:430px;margin:0 auto 14px;border-radius:22px;overflow:hidden;background:#3f5f78;border:1px solid var(--bd);touch-action:none;user-select:none}
+#phone .b1{position:absolute;left:0;right:0;top:0;height:56%;background:#5d86a4}
+#phone .b2{position:absolute;left:12%;top:18%;width:60%;height:40%;border-radius:50%;background:#7aa3bf}
+#phone .b3{position:absolute;left:0;right:0;bottom:0;height:34%;background:#1b2833}
+#row{position:absolute;display:flex;align-items:center;touch-action:none}
+#orb{flex:none;cursor:grab;touch-action:none}
+#cap{flex:none;transition:opacity .2s}
+#cap span.t{display:block}
+#tgt{position:absolute;left:50%;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;opacity:0;transition:opacity .15s,transform .12s;pointer-events:none}
+#toast{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:#000c;color:#fff;font-size:12px;padding:5px 12px;border-radius:14px;opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px 14px;margin:0 0 12px}
+.card h2{font-size:14px;font-weight:500;margin:0 0 8px}
+.g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
+label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--mu)}
+label b{font-weight:400;color:var(--tx)}
+input[type=range]{width:100%;accent-color:var(--ac)}
+input[type=color]{width:100%;height:32px;border:1px solid var(--bd);border-radius:8px;padding:2px;background:var(--card)}
+input[type=text],select,textarea{width:100%;font:inherit;font-size:14px;padding:7px 9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx)}
+textarea{font:12px/1.5 ui-monospace,Menlo,monospace;height:190px;resize:vertical}
+button{font:inherit;font-size:14px;padding:8px 14px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--tx);cursor:pointer;margin:6px 6px 0 0}
+button.p{background:var(--ac);color:#fff;border-color:var(--ac)}
+.full{grid-column:1/-1}
+</style></head><body>
+<h1>Vani overlay designer</h1>
+<p class="s">Drag the orb, tap it to hide the caption, drop it on the ✕ to close. Tune below, then copy the Kotlin values.</p>
+
+<div id="phone"><div class="b1"></div><div class="b2"></div><div class="b3"></div>
+<div id="row"><svg id="orb" viewBox="0 0 100 100" role="img" aria-label="Vani orb"></svg><div id="cap"><span class="t" id="txt"></span></div></div>
+<div id="tgt">✕</div><div id="toast">Session ended</div></div>
+
+<div class="card"><h2>Orb</h2><div class="g">
+<label>Size <b id="o_size">66</b> dp<input type="range" id="size" min="40" max="110" value="66"></label>
+<label>Ring thickness <b id="o_rw">1.5</b><input type="range" id="rw" min="0.6" max="3" step="0.1" value="1.5"></label>
+<label>Ring colour<input type="color" id="acc" value="#f0abfc"></label>
+<label>Backing disc<input type="color" id="back" value="#200e40"></label>
+<label class="full">Backing opacity <b id="o_ba">90</b>%<input type="range" id="ba" min="0" max="100" value="90"></label>
+<label>State<select id="mode"><option value="0">Idle</option><option value="1">Listening</option><option value="2" selected>Speaking</option><option value="3">Working</option></select></label>
+</div></div>
+
+<div class="card"><h2>Caption</h2><div class="g">
+<label class="full">Text<input type="text" id="msg" value="Vani: I have saved the recommended video to your playlist."></label>
+<label>Card colour<input type="color" id="cbg" value="#230f45"></label>
+<label>Border colour<input type="color" id="cbd" value="#c084fc"></label>
+<label>Text colour<input type="color" id="ctx" value="#ffffff"></label>
+<label>“Vani:” colour<input type="color" id="clv" value="#e9d5ff"></label>
+<label>“You:” colour<input type="color" id="cly" value="#ffc857"></label>
+<label>Card opacity <b id="o_ca">95</b>%<input type="range" id="ca" min="30" max="100" value="95"></label>
+<label>Text size <b id="o_ts">14.5</b> sp<input type="range" id="ts" min="11" max="20" step="0.5" value="14.5"></label>
+<label>Corner radius <b id="o_cr">24</b> dp<input type="range" id="cr" min="6" max="34" value="24"></label>
+</div></div>
+
+<div class="card"><h2>Kotlin values</h2>
+<textarea id="out" readonly aria-label="Kotlin snippet"></textarea>
+<button class="p" id="copy">Copy</button><button id="reset">Reset</button></div>
+
+<script>
+var $=function(i){return document.getElementById(i)};
+var NS='http://www.w3.org/2000/svg',ph=$('phone'),row=$('row'),orb=$('orb'),cap=$('cap');
+function pt(r,a){var q=a*Math.PI/180;return(50+r*Math.cos(q)).toFixed(2)+','+(50+r*Math.sin(q)).toFixed(2)}
+function ring(r,a,k,o){var s=[];for(var i=0;i<120;i++)s.push(pt(r+a*Math.sin(k*i*Math.PI/60+o),i*3));return'<path d="M'+s.join(' L')+'Z"/>'}
+var ga='',gb='',gs='',i;
+
+for(i=0;i<3;i++)gb+=ring(28,4,4,i*Math.PI*2/3);
+for(i=0;i<12;i++)gs+='<path d="M'+pt(22,i*30)+' C'+pt(31,i*30+34)+' '+pt(40,i*30-4)+' '+pt(49,i*30+30)+'"/>';
+orb.innerHTML=''
++'<g id="rings" fill="none" stroke-linecap="round"><g id="ga">'+ga+'</g><g id="gb">'+gb+'</g><g id="gs">'+gs+'</g></g>'
+
++'<g id="mic" fill="none" stroke-width="1.2" stroke-linecap="round"><rect x="47.5" y="41.67" width="5" height="10" rx="2.5"/><path d="M44.17 48.33V50A5.83 5.83 0 0 0 55.83 50V48.33M50 55.83V58.33"/></g>'
++'<g id="bars"></g>';
+var bars=[];for(i=0;i<5;i++){var r=document.createElementNS(NS,'rect');r.setAttribute('rx','1.6');$('bars').appendChild(r);bars.push(r)}
+var K=1,pos={x:10,y:84},hidden=false,spin=0,speed=1,t=0,last=0,ended=false;
+function V(id){return $(id).value}
+function a2(h,p){return h+Math.round(p/100*255).toString(16).padStart(2,'0')}
+function and(h,p){return'#'+Math.round(p/100*255).toString(16).padStart(2,'0').toUpperCase()+h.slice(1).toUpperCase()}
+function layout(){K=ph.clientWidth/360;var s=+V('size');
+orb.style.width=orb.style.height=s*K+'px';
+var cw=Math.min(360-s-10-14,300);cap.style.width=cw*K+'px';cap.style.marginLeft=4*K+'px';
+row.style.left=pos.x*K+'px';row.style.top=pos.y*K+'px';
+row.style.isolation='isolate';row.style.padding=0;row.style.margin=0;row.style.background='none';row.style.boxShadow='none';
+var vg=row.querySelector('.vg');if(!vg){vg=document.createElement('div');vg.className='vg';vg.style.cssText='position:absolute;z-index:-1;pointer-events:none;background:rgba(0,0,0,.72);border-radius:0';row.insertBefore(vg,row.firstChild)}
+vg.style.inset=(-12*K)+'px';vg.style.filter='none';
+var T=$('tgt');T.style.width=T.style.height=68*K+'px';T.style.bottom=56*K+'px';T.style.marginLeft=-34*K+'px';T.style.fontSize=22*K+'px'}
+function render(){var s=+V('size');
+['size','rw','ba','ca','ts','cr'].forEach(function(k){var e=$('o_'+({size:'size',rw:'rw',ba:'ba',ca:'ca',ts:'ts',cr:'cr'})[k]);if(e)e.textContent=V(k)});
+
+$('rings').setAttribute('stroke',V('acc'));$('rings').setAttribute('stroke-width',V('rw'));
+
+$('mic').setAttribute('stroke',V('acc'));$('bars').setAttribute('fill',V('acc'));
+cap.style.background='none';cap.style.border='0';
+cap.style.borderRadius=V('cr')*K+'px';cap.style.color=V('ctx');cap.style.fontSize=V('ts')*K+'px';cap.style.lineHeight='1.35';cap.style.letterSpacing='.01em';
+cap.style.padding=12*K+'px '+18*K+'px';cap.style.fontWeight='700';
+cap.style.opacity=hidden?0:1;
+var m=V('msg'),h='',mm=m.match(/^(You:|Vani:)(.*)$/);
+if(mm){h='<b style="color:'+(mm[1]=='You:'?V('cly'):V('clv'))+'">'+mm[1]+'</b>';m=mm[2]}
+$('txt').innerHTML=h+m.replace(/[&<>]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;'}[c]});
+if(mm)$('txt').innerHTML=h+m.replace(/[&<>]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;'}[c]});
+$('tgt').style.background=a2('#5b21b6',90);$('tgt').style.border=(2*K)+'px solid #e9d5ffcc';
+layout();code()}
+function code(){var s=V('size'),ca=+V('ca');
+$('out').value='// OrbView.kt\nvar accent = 0xFF'+V('acc').slice(1).toUpperCase()+'.toInt()\nprivate val backing = ... color = 0x'+and(V('back'),+V('ba')).slice(1)+'.toInt()\nval w = max(if (active) '+V('rw')+'f else '+(Math.max(.6,V('rw')-.3)).toFixed(1)+'f, ...)\n\n// OverlayManager.kt  (showLive)\nval small = dp('+s+')\ntextSize = '+V('ts')+'f\ncornerRadius = dp('+V('cr')+').toFloat()\nsetColor(Color.parseColor("'+and(V('cbg'),ca)+'"))\nsetStroke(dp(2), Color.parseColor("'+and(V('cbd'),60)+'"))\nsetTextColor(Color.parseColor("'+V('ctx').toUpperCase()+'"))\n// updateLive(): "Vani:" = "'+V('clv').toUpperCase()+'", "You:" = "'+V('cly').toUpperCase()+'"'}
+function frame(n){var dt=Math.min(.05,(n-(last||n))/1000);last=n;t+=dt;var m=+V('mode');
+speed+=([1,4,3,6][m]-speed)*Math.min(1,dt*2);spin+=dt*speed;
+$('ga').setAttribute('transform','rotate('+(spin*4).toFixed(2)+' 50 50)');
+$('gb').setAttribute('transform','rotate('+(-spin*6).toFixed(2)+' 50 50)');
+$('gs').setAttribute('transform','rotate('+(spin*2).toFixed(2)+' 50 50)');
+var on=m==1||m==2;$('mic').style.display=on?'none':'';
+bars.forEach(function(r,i){if(!on){r.setAttribute('height',0);return}
+var l=.55+.45*Math.sin(t*3),h=4+20*l*(.55+.45*Math.sin(t*11+i*1.3));
+r.setAttribute('x',38.5+i*5.2);r.setAttribute('width',3.2);r.setAttribute('y',50-h/2);r.setAttribute('height',h)});
+requestAnimationFrame(frame)}
+var drag=null,near=false;
+function over(){var o=orb.getBoundingClientRect(),p=ph.getBoundingClientRect(),
+cx=o.left+o.width/2-p.left,cy=o.top+o.height/2-p.top,tx=p.width/2,ty=p.height-(56+34)*K;return Math.hypot(cx-tx,cy-ty)<80*K}
+orb.addEventListener('pointerdown',function(e){orb.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,ox:pos.x,oy:pos.y,m:false}});
+orb.addEventListener('pointermove',function(e){if(!drag)return;var dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+if(!drag.m&&Math.abs(dx)+Math.abs(dy)>8){drag.m=true;$('tgt').style.opacity=1}
+if(drag.m){pos.x=Math.max(0,Math.min(360-60,drag.ox+dx/K));pos.y=Math.max(0,Math.min(430/K-70,drag.oy+dy/K));layout();
+var n=over();if(n!==near){near=n;$('tgt').style.transform=n?'scale(1.3)':'scale(1)';$('tgt').style.background=n?'#7c3aed':a2('#5b21b6',90)}}});
+function up(e){if(!drag)return;var d=drag;drag=null;$('tgt').style.opacity=0;$('tgt').style.transform='scale(1)';$('tgt').style.background=a2('#5b21b6',90);
+if(d.m&&near){near=false;var T=$('toast');T.style.opacity=1;setTimeout(function(){T.style.opacity=0},1400);pos={x:10,y:84};layout()}
+else if(!d.m&&e.type=='pointerup'){hidden=!hidden;render()}near=false}
+orb.addEventListener('pointerup',up);orb.addEventListener('pointercancel',up);
+document.querySelectorAll('input,select').forEach(function(e){e.addEventListener('input',render)});
+var DEF={};document.querySelectorAll('input,select').forEach(function(e){DEF[e.id]=e.value});
+$('reset').addEventListener('click',function(){for(var k in DEF)$(k).value=DEF[k];hidden=false;pos={x:10,y:84};render()});
+$('copy').addEventListener('click',function(){var o=$('out');o.focus();o.select();try{navigator.clipboard.writeText(o.value)}catch(e){}});
+window.addEventListener('resize',render);
+render();requestAnimationFrame(frame);
+</script></body></html>

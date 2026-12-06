@@ -1,0 +1,922 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>SelfPatch IDE</title>
+<style>
+  :root {
+    --blue:#5c9dff; --green:#39d353; --red:#f85149; --amber:#e3b341; --purple:#bc8cff; --teal:#2dd4bf;
+    --bg:#0a0a0c; --card:#141418; --fg:#ececec; --mut:#7a7a85; --btn:#1e1e24; --pr:#4a2fb0;
+    --ac:#e879f9; --code-font-size:12px; --code-line-height:20px; --user-scale:1;
+  }
+  * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; outline:none; }
+  html, body { width:100%; height:100%; overflow:hidden; background:var(--bg); color:var(--fg); font:13px/18px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  ::-webkit-scrollbar { width:4px; height:4px; }
+  ::-webkit-scrollbar-thumb { background:rgba(255,255,255,.18); border-radius:4px; }
+
+  /* Preview Pane: the chosen HTML file from the workspace */
+  #previewPane {
+    position:fixed; top:env(safe-area-inset-top,0px); left:0; right:0;
+    bottom:calc(36px + env(safe-area-inset-bottom,0px));
+    overflow:hidden; z-index:1; background:var(--bg);
+  }
+  #appFrame { position:absolute; left:0; top:0; width:100%; height:100%; border:0; background:#fff; display:none; }
+  #previewHint {
+    position:absolute; left:0; top:0; right:0; bottom:0; display:flex; align-items:center; justify-content:center;
+    text-align:center; padding:28px; color:var(--mut); font-size:13px; line-height:20px; white-space:pre-line;
+  }
+
+  /* Code View Mode (Compiler style) */
+  #codeEditorActions {
+    position:fixed; top:env(safe-area-inset-top,0px); left:0; right:0; height:42px; z-index:20;
+    display:none; align-items:center; gap:4px; padding:0 8px; background:#0d0e11;
+    overflow-x:auto; scrollbar-width:none; border-bottom:1px solid rgba(255,255,255,.07);
+  }
+  .ce-btn {
+    min-width:34px; height:32px; border:0; border-radius:6px; background:transparent; color:#fff;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:2px 5px;
+    cursor:pointer; flex-shrink:0; font:500 8px/1 system-ui,sans-serif;
+  }
+  .ce-btn:active { background:rgba(255,255,255,.12); }
+  .ce-btn:disabled { opacity:.3; pointer-events:none; }
+  .ce-btn svg { width:12px; height:12px; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  #fnrPanel {
+    position:fixed; top:calc(42px + env(safe-area-inset-top,0px)); left:0; right:0; z-index:21;
+    background:#111216; padding:10px 12px; display:none; flex-direction:column; gap:8px;
+    box-shadow:0 12px 30px rgba(0,0,0,.6); border-bottom:1px solid rgba(255,255,255,.08);
+  }
+  .fnr-row { display:flex; gap:6px; align-items:center; }
+  .fnr-row input { flex:1; min-width:0; background:#08080a; border:0; color:#fff; padding:7px 10px; border-radius:8px; font:11px ui-monospace,monospace; }
+  .fnr-btn { background:rgba(255,255,255,.08); border:0; color:#fff; padding:6px 10px; border-radius:8px; font:600 10px system-ui,sans-serif; cursor:pointer; }
+  #codeGutter {
+    position:fixed; top:env(safe-area-inset-top,0px); left:0; width:42px;
+    bottom:calc(36px + env(safe-area-inset-bottom,0px));
+    background:#08080a; color:rgba(255,255,255,.28);
+    font:var(--code-font-size)/var(--code-line-height) ui-monospace,Menlo,Consolas,monospace;
+    padding:48px 6px 20px 0; z-index:12; display:none; text-align:right; overflow:hidden; pointer-events:none;
+    white-space:pre; border-right:1px solid rgba(255,255,255,.08);
+  }
+  #codeView {
+    position:fixed; top:env(safe-area-inset-top,0px); left:0; right:0;
+    bottom:calc(36px + env(safe-area-inset-bottom,0px));
+    width:100%; background:#08080a; color:#fff;
+    font:var(--code-font-size)/var(--code-line-height) ui-monospace,Menlo,Consolas,monospace;
+    tab-size:2; padding:48px 14px 20px 50px; border:0; resize:none; z-index:11; display:none;
+    white-space:pre; overflow:auto; -webkit-user-select:auto; user-select:auto;
+  }
+
+  /* Floating Draggable Toggle Dock */
+  #menu-backdrop { position:fixed; inset:0; z-index:40; background:transparent; display:none; }
+  #menu-backdrop.open { display:block; }
+  #fabContainer {
+    position:fixed; bottom:calc(46px + env(safe-area-inset-bottom,0px)); right:16px; z-index:55;
+    display:flex; align-items:center; gap:6px; user-select:none; touch-action:none;
+  }
+  .fab-btn {
+    width:32px; height:32px; border:0; border-radius:9px;
+    background:rgba(22,22,26,.86); backdrop-filter:blur(20px); -webkit-backdrop-filter:blur(20px);
+    display:flex; align-items:center; justify-content:center; color:#fff; cursor:pointer;
+    box-shadow:0 6px 20px rgba(0,0,0,.45);
+  }
+  .fab-btn svg { width:14px; height:14px; stroke:currentColor; fill:none; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+  #quickPasteBtn { color:var(--green); }
+  #quickPushBtn { color:var(--blue); display:none; }
+  #toggleUiBtn.active { color:var(--green); }
+  #toggleUiBtn.active svg { transform:rotate(45deg); }
+
+  /* Resizable Compiler Popup Menu + File View Sidebar */
+  #app-menu {
+    position:fixed; z-index:60; display:none; flex-direction:row; flex-wrap:nowrap; align-items:flex-start; gap:6px;
+    background:rgba(18,18,22,.93); backdrop-filter:blur(24px); -webkit-backdrop-filter:blur(24px);
+    padding:7px; border-radius:14px; box-shadow:0 16px 48px rgba(0,0,0,.65);
+    width:max-content; max-width:calc(100vw - 12px); max-height:calc(100vh - 76px);
+    overflow-x:auto; overflow-y:hidden; transform-origin:top left; transform:scale(var(--user-scale,1));
+  }
+  #app-menu.open { display:flex; }
+  #menu-resize-handle {
+    position:absolute; bottom:0; left:0; width:34px; height:34px; cursor:sw-resize; z-index:70; touch-action:none;
+  }
+  #menu-resize-handle div {
+    position:absolute; bottom:5px; left:5px; width:15px; height:15px;
+    border-bottom:2.5px solid rgba(255,255,255,.5); border-left:2.5px solid rgba(255,255,255,.5); border-bottom-left-radius:8px;
+  }
+
+  /* File View Sidebar */
+  #repoSidebar { display:flex; flex-direction:row; gap:4px; flex-shrink:0; }
+  .side-rail { display:flex; flex-direction:column; gap:2px; padding-bottom:22px; z-index:71; }
+  .side-rail .btn { width:22px; height:26px; background:transparent; border-radius:6px; }
+  .side-rail .btn:active { background:rgba(255,255,255,.12); }
+  #sidebarContent { display:flex; flex-direction:column; width:128px; max-height:200px; overflow:hidden; }
+  #sidebarContent.collapsed { display:none; }
+  #directoryNav {
+    display:none; align-items:center; gap:4px; padding:3px 5px; margin-bottom:3px;
+    background:rgba(255,255,255,.06); border-radius:6px; font:8.5px ui-monospace,monospace; color:rgba(255,255,255,.85);
+  }
+  #directoryNav.open { display:flex; }
+  #directoryNav button { background:transparent; border:0; color:#fff; cursor:pointer; padding:0 3px; font-size:10px; }
+  #dirPath { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #fileTreeContainer { display:flex; flex-direction:column; gap:1px; overflow-y:auto; flex:1; max-height:178px; }
+  .tree-item {
+    display:flex; align-items:center; gap:5px; padding:3px 5px; border-radius:5px; cursor:pointer;
+    font:9px/14px system-ui,sans-serif; color:#ececec; white-space:nowrap; overflow:hidden;
+  }
+  .tree-item:active, .tree-item.active { background:rgba(92,157,255,.18); color:var(--blue); }
+  .tree-item .nm { flex:1; overflow:hidden; text-overflow:ellipsis; }
+  .tree-item .dot { width:5px; height:5px; border-radius:50%; background:var(--amber); flex-shrink:0; }
+  .tree-item svg { width:10px; height:10px; stroke:currentColor; fill:none; stroke-width:2; flex-shrink:0; }
+
+  /* 5-Column Control Grid */
+  #main-controls { display:grid; grid-template-columns:repeat(5,32px); grid-auto-rows:minmax(30px,auto); gap:5px; align-content:start; flex-shrink:0; width:180px; }
+  button.btn {
+    background:rgba(255,255,255,.08); border:0; color:#fff; border-radius:8px; cursor:pointer;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
+    width:32px; height:32px; padding:2px 1px; flex-shrink:0;
+  }
+  button.btn:active { background:rgba(255,255,255,.18); }
+  button.btn:disabled { opacity:.3; pointer-events:none; }
+  button.btn svg { width:12px; height:12px; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .btn-lbl { font:500 7.2px/1 system-ui,sans-serif; max-width:30px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; opacity:.9; pointer-events:none; }
+  .btn.dirty { background:rgba(227,179,65,.2); color:var(--amber); }
+  .btn.info { background:rgba(45,212,191,.18); color:var(--teal); }
+  .btn.muted { color:var(--mut); }
+  .btn.on { background:rgba(57,211,83,.30); color:var(--green); box-shadow:inset 0 0 0 1px var(--green), 0 0 9px rgba(57,211,83,.55); }
+
+  #aiWrap { grid-column:1 / -1; display:flex; background:rgba(255,255,255,.1); border-radius:8px; align-items:center; height:28px; padding:0 6px; margin-top:2px; }
+  #aiInstruction { flex:1; min-width:0; background:transparent; border:0; color:#fff; font:10px ui-monospace,monospace; }
+  #aiInstruction::placeholder { color:rgba(255,255,255,.55); }
+
+  #subControls { grid-column:1 / -1; display:grid; grid-template-columns:repeat(5,1fr); gap:4px; padding-top:2px; }
+  #subControls .btn { width:100%; height:28px; border-radius:7px; }
+  #subControls .btn-lbl { font-size:6.8px; max-width:100%; }
+
+
+  /* Bottom Status Bar (with Navigation Bar clearance) */
+  #statusBar {
+    position:fixed; bottom:0; left:0; right:0; z-index:30;
+    height:calc(34px + env(safe-area-inset-bottom,0px));
+    padding:0 8px calc(12px + env(safe-area-inset-bottom,0px)) 8px;
+    background:#07070a; box-shadow:inset 0 1px 0 rgba(255,255,255,.07);
+    display:flex; align-items:center; justify-content:space-between; gap:4px;
+    font:500 9px/1 ui-monospace,monospace; color:rgba(255,255,255,.78); white-space:nowrap; overflow:hidden;
+  }
+  .sb-item { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .sb-sep { color:rgba(255,255,255,.25); }
+</style>
+</head>
+<body>
+
+  <!-- PREVIEW MODE: the chosen HTML file from the workspace -->
+  <div id="previewPane">
+    <iframe id="appFrame" title="preview"></iframe>
+    <div id="previewHint">Loading...</div>
+  </div>
+
+  <!-- CODE VIEW MODE -->
+  <div id="codeEditorActions">
+    <button class="ce-btn" id="ceSaveBtn" style="color:var(--green);" onclick="saveActiveCode()">
+      <svg viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/></svg>
+      <span>Save</span>
+    </button>
+    <button class="ce-btn" id="ceUndoBtn" onclick="codeDirty = false; spCall('undo')">
+      <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+      <span>Undo</span>
+    </button>
+    <button class="ce-btn" id="ceRedoBtn" onclick="codeDirty = false; spCall('redo')">
+      <svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+      <span>Redo</span>
+    </button>
+    <button class="ce-btn" onclick="selectAllCode()">
+      <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+      <span>Select</span>
+    </button>
+    <button class="ce-btn" onclick="copyAllCode()">
+      <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+      <span>Copy</span>
+    </button>
+    <button class="ce-btn" id="lockCodeBtn" style="color:var(--amber);" onclick="toggleCodeLock()">
+      <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+      <span id="lockCodeLbl">Lock</span>
+    </button>
+    <button class="ce-btn" onclick="toggleFnr()">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+      <span>Find</span>
+    </button>
+    <button class="ce-btn" onclick="applyCodeZoom(codeFontSize - 1)">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M8 11h6"/></svg>
+      <span>Zoom-</span>
+    </button>
+    <button class="ce-btn" onclick="applyCodeZoom(codeFontSize + 1)">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M11 8v6M8 11h6"/></svg>
+      <span>Zoom+</span>
+    </button>
+  </div>
+  <div id="fnrPanel">
+    <div class="fnr-row">
+      <input id="fnrFind" type="text" placeholder="Find...">
+      <span id="fnrCount" style="font-size:10px;min-width:34px;text-align:right;">0/0</span>
+    </div>
+    <div class="fnr-row">
+      <input id="fnrReplace" type="text" placeholder="Replace with...">
+    </div>
+    <div class="fnr-row" style="justify-content:space-between;">
+      <div style="display:flex;gap:5px;">
+        <button class="fnr-btn" onclick="fnrStep(-1)">Prev</button>
+        <button class="fnr-btn" onclick="fnrStep(1)">Next</button>
+      </div>
+      <div style="display:flex;gap:5px;">
+        <button class="fnr-btn" style="color:var(--amber);" onclick="fnrReplaceOne()">Rep</button>
+        <button class="fnr-btn" style="color:var(--red);" onclick="fnrReplaceAll()">All</button>
+        <button class="fnr-btn" onclick="toggleFnr(false)">✕</button>
+      </div>
+    </div>
+  </div>
+  <div id="codeGutter"></div>
+  <textarea id="codeView" spellcheck="false" readonly placeholder="Select a file from File View..."></textarea>
+
+  <!-- FLOATING DRAGGABLE DOCK -->
+  <div id="menu-backdrop" onclick="toggleMenu(false)"></div>
+  <div id="fabContainer">
+    <button id="quickPasteBtn" class="fab-btn" title="Paste & Apply">
+      <svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" fill="currentColor" stroke="none"/></svg>
+    </button>
+    <button id="quickPushBtn" class="fab-btn" title="Push & Build APK">
+      <svg viewBox="0 0 24 24"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+    </button>
+    <button id="toggleUiBtn" class="fab-btn" title="Toggle Menu">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+    </button>
+  </div>
+
+  <!-- COMPILER-STYLE RESIZABLE POPUP MENU -->
+  <div id="app-menu">
+    <div id="menu-resize-handle" title="Drag to Resize"><div></div></div>
+
+    <!-- File View Sidebar -->
+    <div id="repoSidebar">
+      <div class="side-rail">
+        <button class="btn" id="repoToggleBtn" onclick="toggleSidebar()" title="Toggle Files">
+          <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+          <span class="btn-lbl" id="repoToggleLbl">Files</span>
+        </button>
+        <button class="btn" id="fullTreeBtn" style="color:var(--teal);" onclick="toggleFullTree()" title="Flat/Tree">
+          <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h14"/></svg>
+          <span class="btn-lbl">Tree</span>
+        </button>
+      </div>
+      <div id="sidebarContent" class="collapsed">
+        <div id="directoryNav">
+          <button onclick="dirUp()">‹</button>
+          <div id="dirPath"></div>
+        </div>
+        <div id="fileTreeContainer"></div>
+      </div>
+    </div>
+
+    <!-- Main 5-Column Controls -->
+    <div id="main-controls">
+      <button class="btn" style="color:var(--green);" onclick="spCall('applyClipboard')">
+        <svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" fill="currentColor" stroke="none"/></svg>
+        <span class="btn-lbl">Paste</span>
+      </button>
+      <button class="btn" id="spBtnUndo" onclick="spCall('undo')">
+        <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+        <span class="btn-lbl">Undo</span>
+      </button>
+      <button class="btn" id="spBtnRedo" onclick="spCall('redo')">
+        <svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+        <span class="btn-lbl">Redo</span>
+      </button>
+      <button class="btn" id="spBtnDiff" onclick="spCall('openDiff')">
+        <svg viewBox="0 0 24 24"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/></svg>
+        <span class="btn-lbl" id="spLblDiff">Diff</span>
+      </button>
+      <button class="btn" onclick="spCall('openConfig')">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 5-6 8-6s6.5 2 8 6"/></svg>
+        <span class="btn-lbl">Config</span>
+      </button>
+
+      <button class="btn" id="spBtnPush" style="color:var(--blue);">
+        <svg viewBox="0 0 24 24"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        <span class="btn-lbl" id="spLblPush">Push</span>
+      </button>
+      <button class="btn" style="color:var(--purple);" onclick="spCall('syncRepo')">
+        <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-15.5-6.3L3 8M3 3v5h5M3 12a9 9 0 0 0 15.5 6.3L21 16M21 21v-5h-5"/></svg>
+        <span class="btn-lbl">Sync</span>
+      </button>
+      <button class="btn" style="color:var(--blue);" onclick="spCall('checkUpdate')">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+        <span class="btn-lbl">Upd</span>
+      </button>
+      <button class="btn" id="viewBtn" onclick="toggleViewMode()">
+        <svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+        <span class="btn-lbl" id="viewLbl">View</span>
+      </button>
+      <button class="btn" style="color:var(--teal);" onclick="reloadPreviewFrame()" title="Reload preview">
+        <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8M21 3v5h-5"/></svg>
+        <span class="btn-lbl">Reload</span>
+      </button>
+
+      <div id="aiWrap">
+        <input id="aiInstruction" type="text" placeholder="Instructions for 2-step patch..." autocomplete="off">
+      </div>
+
+      <div id="subControls">
+        <button class="btn" style="color:var(--teal);" onclick="doStep1()" title="Step 1: Copy multi-file chunk index">
+          <svg viewBox="0 0 24 24"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21 3 6"/></svg>
+          <span class="btn-lbl">Index</span>
+        </button>
+        <button class="btn" style="color:var(--green);" onclick="doStep2()" title="Step 2: Copy chunks requested by AI">
+          <svg viewBox="0 0 24 24"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4"/></svg>
+          <span class="btn-lbl">Chunks</span>
+        </button>
+        <button class="btn" id="spBtnAuto" style="color:var(--green);" onclick="spCall('toggleAuto')" title="Toggle Auto Clipboard">
+          <svg viewBox="0 0 24 24"><path d="M15 4l5 5-11 11H4v-5L15 4z"/></svg>
+          <span class="btn-lbl" id="spLblAuto">Auto</span>
+        </button>
+        <button class="btn" style="color:var(--purple);" onclick="spCall('openLog')" title="Logs">
+          <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+          <span class="btn-lbl">Log</span>
+        </button>
+        <button class="btn" style="color:var(--red);" onclick="spCall('exitPatcher')" title="Exit">
+          <svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+          <span class="btn-lbl">Exit</span>
+        </button>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- STATUS BAR -->
+  <div id="statusBar">
+    <span class="sb-item" id="sbFile" style="color:var(--teal);max-width:34vw;">sandbox</span>
+    <span class="sb-sep">·</span>
+    <span class="sb-item" id="sbMeta">0L · 0K</span>
+    <span class="sb-sep">·</span>
+    <span class="sb-item" id="sbUndo">↺0/0</span>
+    <span class="sb-sep">·</span>
+    <span class="sb-item" id="sbState" style="color:var(--green);">ready</span>
+  </div>
+
+<script>
+  var viewMode = 'preview';
+  var sidebarCollapsed = true;
+  var isFullTree = false;
+  var currentDir = '';
+  var wsFiles = [];
+  var activeFile = '';      // file shown in Code view
+  var previewFile = '';     // HTML file shown in the preview area
+  var previewSig = '';      // fingerprint of what the preview currently shows
+  var isCodeLocked = true;
+  var codeDirty = false;   // textarea holds edits that were not saved to the workspace yet
+  var codeFontSize = parseInt(localStorage.getItem('sp_code_fs') || '12', 10) || 12;
+  var menuScale = parseFloat(localStorage.getItem('sp_menu_scale_v1') || '1') || 1;
+  var fnrMatches = [];
+  var fnrIdx = -1;
+
+  var $menu = document.getElementById('app-menu');
+  var $backdrop = document.getElementById('menu-backdrop');
+  var $fab = document.getElementById('fabContainer');
+  var $toggleBtn = document.getElementById('toggleUiBtn');
+  var $codeView = document.getElementById('codeView');
+  var $codeGutter = document.getElementById('codeGutter');
+
+  function B() { return window.NativeBridge || null; }
+
+  function esc(s) {
+    return String(s || '').replace(/[&<>"]/g, function (c) {
+      return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c];
+    });
+  }
+
+  function spCall(method) {
+    var b = B();
+    if (!b || typeof b[method] !== 'function') {
+      document.getElementById('sbState').textContent = 'no bridge';
+      return;
+    }
+    try { b[method](); } catch (e) {}
+  }
+
+  function doStep1() {
+    var b = B();
+    if (!b || typeof b.step1Index !== 'function') return;
+    try { b.step1Index(document.getElementById('aiInstruction').value || ''); } catch (e) {}
+  }
+
+  function doStep2() {
+    var b = B();
+    if (!b || typeof b.step2Chunks !== 'function') return;
+    try { b.step2Chunks(document.getElementById('aiInstruction').value || ''); } catch (e) {}
+  }
+
+  function spPush(forceAll) {
+    var b = B();
+    if (!b || typeof b.pushStaged !== 'function') return;
+    try { b.pushStaged(!!forceAll); } catch (e) {}
+  }
+
+  // ---------- View Mode Toggle (Preview <-> Code View) ----------
+  function toggleViewMode(forceMode) {
+    viewMode = forceMode || (viewMode === 'preview' ? 'code' : 'preview');
+    var isCode = viewMode === 'code';
+    document.getElementById('previewPane').style.display = isCode ? 'none' : 'block';
+    document.getElementById('codeEditorActions').style.display = isCode ? 'flex' : 'none';
+    $codeView.style.display = isCode ? 'block' : 'none';
+    $codeGutter.style.display = isCode ? 'block' : 'none';
+    if (!isCode) {
+      toggleFnr(false);
+      if (B()) spCall('refreshPreviewIfStale');
+      loadPreview(false);   // pick up anything saved in Code view
+    }
+    document.getElementById('viewBtn').style.color = isCode ? 'var(--amber)' : '#fff';
+    document.getElementById('viewLbl').textContent = isCode ? 'Code' : 'View';
+    if (isCode) {
+      if (!activeFile) activeFile = previewFile;
+      if (!codeDirty) reloadActiveCode();   // keep unsaved edits when flipping View <-> Code
+      applyCodeZoom(codeFontSize);
+    }
+    updateStatusBarLocal();
+  }
+
+  function reloadActiveCode() {
+    var b = B();
+    if (!b || typeof b.readWorkspaceFile !== 'function') return;
+    try {
+      var txt = b.readWorkspaceFile(activeFile);
+      txt = (txt === null || txt === undefined) ? '' : String(txt);
+      $codeView.value = txt;
+      if (!txt) {
+        var known = wsFiles.some(function (f) { return f.path === activeFile; });
+        $codeView.placeholder = known ? '(empty file)' : 'File not in workspace - tap SYNC, then pick a file in File View';
+      }
+      codeDirty = false;
+      updateGutter();
+      updateStatusBarLocal();
+    } catch (e) {}
+  }
+
+  function saveActiveCode() {
+    var b = B();
+    if (!b || typeof b.writeWorkspaceFile !== 'function') return;
+    try {
+      var res = JSON.parse(b.writeWorkspaceFile(activeFile, $codeView.value));
+      if (res.ok || res.noop) codeDirty = false;
+      if (res.ok) {
+        loadFileTree();
+        renderStatus();
+      }
+    } catch (e) {}
+  }
+
+  function toggleCodeLock() {
+    isCodeLocked = !isCodeLocked;
+    $codeView.readOnly = isCodeLocked;
+    document.getElementById('lockCodeBtn').style.color = isCodeLocked ? 'var(--amber)' : 'var(--green)';
+    document.getElementById('lockCodeLbl').textContent = isCodeLocked ? 'Lock' : 'Edit';
+  }
+
+  function selectAllCode() { $codeView.focus(); $codeView.setSelectionRange(0, $codeView.value.length); }
+  function copyAllCode() { if (B() && B().copyText) { B().copyText($codeView.value); B().toast('COPIED', activeFile.split('/').pop(), 'ok'); } }
+
+  function applyCodeZoom(sz) {
+    codeFontSize = Math.max(8, Math.min(24, sz));
+    var lh = Math.round(codeFontSize * 1.65);
+    document.documentElement.style.setProperty('--code-font-size', codeFontSize + 'px');
+    document.documentElement.style.setProperty('--code-line-height', lh + 'px');
+    try { localStorage.setItem('sp_code_fs', String(codeFontSize)); } catch (e) {}
+    updateGutter();
+  }
+
+  function updateGutter() {
+    if (viewMode !== 'code') return;
+    var n = ($codeView.value || '').split('\n').length;
+    var s = '';
+    for (var i = 1; i <= n; i++) s += i + '\n';
+    $codeGutter.textContent = s;
+    $codeGutter.scrollTop = $codeView.scrollTop;
+  }
+
+  $codeView.addEventListener('scroll', function () { $codeGutter.scrollTop = $codeView.scrollTop; });
+  $codeView.addEventListener('input', function () { codeDirty = true; updateGutter(); updateStatusBarLocal(); });
+
+  // ---------- Find & Replace ----------
+  function toggleFnr(force) {
+    var p = document.getElementById('fnrPanel');
+    var show = typeof force === 'boolean' ? force : p.style.display !== 'flex';
+    p.style.display = show ? 'flex' : 'none';
+    var topPad = show ? '164px' : '48px';
+    $codeView.style.paddingTop = topPad;
+    $codeGutter.style.paddingTop = topPad;
+    if (show) document.getElementById('fnrFind').focus();
+  }
+
+  function doFnrSearch() {
+    var q = document.getElementById('fnrFind').value.toLowerCase();
+    var txt = $codeView.value.toLowerCase();
+    fnrMatches = [];
+    if (q) {
+      var pos = 0;
+      while ((pos = txt.indexOf(q, pos)) !== -1) { fnrMatches.push(pos); pos += q.length; }
+    }
+    fnrIdx = fnrMatches.length ? 0 : -1;
+    document.getElementById('fnrCount').textContent = fnrMatches.length ? (fnrIdx + 1) + '/' + fnrMatches.length : '0/0';
+  }
+  document.getElementById('fnrFind').addEventListener('input', doFnrSearch);
+
+  function fnrStep(dir) {
+    if (!fnrMatches.length) return;
+    fnrIdx = (fnrIdx + dir + fnrMatches.length) % fnrMatches.length;
+    document.getElementById('fnrCount').textContent = (fnrIdx + 1) + '/' + fnrMatches.length;
+    var start = fnrMatches[fnrIdx];
+    var q = document.getElementById('fnrFind').value;
+    $codeView.focus();
+    $codeView.setSelectionRange(start, start + q.length);
+  }
+
+  function fnrReplaceOne() {
+    if (isCodeLocked || fnrIdx < 0) return;
+    var q = document.getElementById('fnrFind').value;
+    var r = document.getElementById('fnrReplace').value;
+    var start = fnrMatches[fnrIdx];
+    $codeView.value = $codeView.value.slice(0, start) + r + $codeView.value.slice(start + q.length);
+    codeDirty = true;
+    doFnrSearch(); updateGutter();
+  }
+
+  function fnrReplaceAll() {
+    if (isCodeLocked) return;
+    var q = document.getElementById('fnrFind').value;
+    if (!q) return;
+    var r = document.getElementById('fnrReplace').value;
+    var re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    $codeView.value = $codeView.value.replace(re, r);
+    codeDirty = true;
+    doFnrSearch(); updateGutter();
+  }
+
+  // ---------- File View Sidebar ----------
+  function toggleSidebar() {
+    sidebarCollapsed = !sidebarCollapsed;
+    document.getElementById('sidebarContent').className = sidebarCollapsed ? 'collapsed' : '';
+    document.getElementById('repoToggleLbl').textContent = sidebarCollapsed ? 'Files' : 'Hide';
+    if (!sidebarCollapsed) loadFileTree();
+    updateMenuPosition();
+  }
+
+  function toggleFullTree() {
+    isFullTree = !isFullTree;
+    document.getElementById('fullTreeBtn').style.color = isFullTree ? 'var(--green)' : 'var(--teal)';
+    if (isFullTree) currentDir = '';
+    renderFileTree();
+  }
+
+  function loadFileTree() {
+    var b = B();
+    if (!b || typeof b.getWorkspaceFilesJson !== 'function') return;
+    try { wsFiles = JSON.parse(b.getWorkspaceFilesJson()) || []; } catch (e) { wsFiles = []; }
+    renderFileTree();
+  }
+
+  function dirUp() {
+    var parts = currentDir.split('/').filter(Boolean);
+    parts.pop();
+    currentDir = parts.join('/');
+    renderFileTree();
+  }
+
+  function openDir(d) { currentDir = d; renderFileTree(); }
+
+  function isHtmlPath(p) { return /\.html?$/i.test(p || ''); }
+  // The patcher page itself can not be previewed inside itself (it would nest forever).
+  function canPreview(p) { return isHtmlPath(p) && !/assets\/selfpatch\/index\.html$/.test(p); }
+
+  function openWsFile(path) {
+    if (codeDirty && path !== activeFile) {
+      if (B()) B().toast('UNSAVED EDITS', 'Tap Save (or Undo) before opening another file', 'warn');
+      return;
+    }
+    activeFile = path;
+    if (canPreview(path)) {
+      // HTML file: make it the preview. Tap View afterwards to see/edit its code.
+      previewFile = path;
+      var b = B();
+      if (b && typeof b.setPreviewFile === 'function') { try { b.setPreviewFile(path); } catch (e) {} }
+      toggleViewMode('preview');   // shows the preview (loads it when its text changed)
+    } else {
+      toggleViewMode('code');
+    }
+    renderFileTree();
+    toggleMenu(false);
+  }
+
+  function renderFileTree() {
+    var box = document.getElementById('fileTreeContainer');
+    var nav = document.getElementById('directoryNav');
+    nav.className = (!isFullTree && currentDir) ? 'open' : '';
+    document.getElementById('dirPath').textContent = currentDir;
+
+    if (!wsFiles.length) {
+      box.innerHTML = '<div class="tree-item" style="color:var(--mut);">Tap SYNC to load files</div>';
+      return;
+    }
+
+    var html = '';
+    if (isFullTree) {
+      wsFiles.forEach(function (f) {
+        var act = f.path === activeFile ? ' active' : '';
+        html += '<div class="tree-item' + act + '" onclick="openWsFile(\'' + esc(f.path) + '\')" title="' + esc(f.path) + '">' +
+          '<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>' +
+          '<span class="nm">' + esc(f.path.split('/').pop()) + '</span>' +
+          (f.path === previewFile ? '<span style="color:var(--teal);font-size:8px;">PRV</span>' : '') +
+          (f.dirty ? '<span class="dot"></span>' : '') + '</div>';
+      });
+    } else {
+      var dirs = {};
+      var files = [];
+      wsFiles.forEach(function (f) {
+        if (currentDir && f.path.indexOf(currentDir + '/') !== 0) return;
+        var rel = currentDir ? f.path.slice(currentDir.length + 1) : f.path;
+        var slash = rel.indexOf('/');
+        if (slash !== -1) {
+          var d = currentDir ? currentDir + '/' + rel.slice(0, slash) : rel.slice(0, slash);
+          dirs[d] = true;
+        } else {
+          files.push(f);
+        }
+      });
+      Object.keys(dirs).sort().forEach(function (d) {
+        html += '<div class="tree-item" style="color:var(--amber);" onclick="openDir(\'' + esc(d) + '\')">' +
+          '<svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>' +
+          '<span class="nm">' + esc(d.split('/').pop()) + '</span></div>';
+      });
+      files.forEach(function (f) {
+        var act = f.path === activeFile ? ' active' : '';
+        html += '<div class="tree-item' + act + '" onclick="openWsFile(\'' + esc(f.path) + '\')" title="' + esc(f.path) + '">' +
+          '<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>' +
+          '<span class="nm">' + esc(f.path.split('/').pop()) + '</span>' +
+          (f.path === previewFile ? '<span style="color:var(--teal);font-size:8px;">PRV</span>' : '') +
+          (f.dirty ? '<span class="dot"></span>' : '') + '</div>';
+      });
+    }
+    box.innerHTML = html;
+  }
+
+  // ---------- Popup Positioning, Draggable Floating Toggle, & Sizer ----------
+  function updateMenuPosition() {
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var r = $fab.getBoundingClientRect();
+    var isRight = (r.left + r.width / 2) > vw / 2;
+    var isBottom = (r.top + r.height / 2) > vh / 2;
+
+    $menu.style.left = '0px';
+    $menu.style.top = '0px';
+    var natW = $menu.offsetWidth || 200;
+    var natH = $menu.offsetHeight || 190;
+    var fit = Math.min(menuScale, (vw - 12) / Math.max(natW, 1), (vh - 76) / Math.max(natH, 1));
+    fit = Math.max(0.65, Math.min(fit, 1.5));
+    $menu.style.setProperty('--user-scale', fit);
+    var scW = natW * fit, scH = natH * fit;
+
+    var x = isRight ? (r.right - scW) : r.left;
+    var y = isBottom ? (r.top - scH - 8) : (r.bottom + 8);
+    if (y < 8) y = Math.min(r.bottom + 8, vh - scH - 46);
+    x = Math.max(6, Math.min(x, vw - scW - 6));
+    y = Math.max(6, Math.min(y, vh - scH - 46));
+    $menu.style.left = Math.round(x) + 'px';
+    $menu.style.top = Math.round(y) + 'px';
+  }
+
+  function toggleMenu(force) {
+    var open = typeof force === 'boolean' ? force : !$menu.classList.contains('open');
+    $menu.classList.toggle('open', open);
+    $toggleBtn.classList.toggle('active', open);
+    $backdrop.classList.toggle('open', open);
+    if (open) {
+      loadFileTree();
+      renderStatus();
+      updateMenuPosition();
+    }
+  }
+
+  // Restore saved FAB position
+  (function restoreFabPos() {
+    try {
+      var saved = JSON.parse(localStorage.getItem('sp_fab_pos_v1') || 'null');
+      if (saved && typeof saved.left === 'number' && typeof saved.top === 'number') {
+        var maxX = Math.max(8, window.innerWidth - 110);
+        var maxY = Math.max(8, window.innerHeight - 86);
+        $fab.style.left = Math.max(8, Math.min(saved.left, maxX)) + 'px';
+        $fab.style.top = Math.max(8, Math.min(saved.top, maxY)) + 'px';
+        $fab.style.right = 'auto';
+        $fab.style.bottom = 'auto';
+      }
+    } catch (e) {}
+  })();
+
+  var fabDragging = false, fabSX = 0, fabSY = 0, fabIX = 0, fabIY = 0;
+  $fab.addEventListener('pointerdown', function (e) {
+    if (e.target.closest('#quickPasteBtn') || e.target.closest('#quickPushBtn')) return;
+    fabDragging = false;
+    fabSX = e.clientX; fabSY = e.clientY;
+    var r = $fab.getBoundingClientRect();
+    fabIX = r.left; fabIY = r.top;
+    function onMove(ev) {
+      var dx = ev.clientX - fabSX, dy = ev.clientY - fabSY;
+      if (!fabDragging && (Math.abs(dx) > 5 || Math.abs(dy) > 5)) {
+        fabDragging = true;
+        try { $fab.setPointerCapture(ev.pointerId); } catch (err) {}
+      }
+      if (fabDragging) {
+        var nx = Math.max(8, Math.min(fabIX + dx, window.innerWidth - $fab.offsetWidth - 8));
+        var ny = Math.max(8, Math.min(fabIY + dy, window.innerHeight - $fab.offsetHeight - 44));
+        $fab.style.left = nx + 'px'; $fab.style.top = ny + 'px';
+        $fab.style.right = 'auto'; $fab.style.bottom = 'auto';
+        if ($menu.classList.contains('open')) updateMenuPosition();
+      }
+    }
+    function onUp() {
+      $fab.removeEventListener('pointermove', onMove);
+      $fab.removeEventListener('pointerup', onUp);
+      $fab.removeEventListener('pointercancel', onUp);
+      if (fabDragging) {
+        var r2 = $fab.getBoundingClientRect();
+        try { localStorage.setItem('sp_fab_pos_v1', JSON.stringify({ left: r2.left, top: r2.top })); } catch (err) {}
+      }
+    }
+    $fab.addEventListener('pointermove', onMove);
+    $fab.addEventListener('pointerup', onUp);
+    $fab.addEventListener('pointercancel', onUp);
+  });
+
+  $toggleBtn.addEventListener('click', function () { if (!fabDragging) toggleMenu(); });
+  document.getElementById('quickPasteBtn').addEventListener('click', function () { spCall('applyClipboard'); });
+  document.getElementById('quickPushBtn').addEventListener('click', function () { spPush(false); });
+
+  // Corner Sizer Handle
+  (function initResizeHandle() {
+    var h = document.getElementById('menu-resize-handle');
+    var resizing = false, sx = 0, sy = 0, sScale = 1;
+    h.addEventListener('pointerdown', function (e) {
+      e.stopPropagation();
+      resizing = true; sx = e.clientX; sy = e.clientY; sScale = menuScale;
+      try { h.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    h.addEventListener('pointermove', function (e) {
+      if (!resizing) return;
+      e.stopPropagation();
+      var delta = ((e.clientY - sy) - (e.clientX - sx)) * 0.003;
+      menuScale = Math.max(0.65, Math.min(sScale + delta, 1.5));
+      updateMenuPosition();
+    });
+    function stop(e) {
+      if (!resizing) return;
+      resizing = false; e.stopPropagation();
+      try { localStorage.setItem('sp_menu_scale_v1', String(menuScale)); } catch (err) {}
+    }
+    h.addEventListener('pointerup', stop);
+    h.addEventListener('pointercancel', stop);
+  })();
+
+  // Hold helper for Push (hold = force push all)
+  (function bindPushHold() {
+    var el = document.getElementById('spBtnPush');
+    var timer = null, held = false;
+    function clr() { if (timer) { clearTimeout(timer); timer = null; } }
+    el.addEventListener('pointerdown', function () { held = false; clr(); timer = setTimeout(function () { held = true; spPush(true); }, 550); });
+    el.addEventListener('pointerup', function () { clr(); if (!held) spPush(false); });
+    el.addEventListener('pointerleave', clr);
+    el.addEventListener('pointercancel', clr);
+  })();
+
+  function updateStatusBarLocal() {
+    var shown = viewMode === 'code' ? activeFile : previewFile;
+    document.getElementById('sbFile').textContent = shown ? shown.split('/').pop() : 'no preview';
+    if (viewMode === 'code') {
+      var lines = ($codeView.value || '').split('\n').length;
+      var kb = (($codeView.value || '').length / 1024).toFixed(1);
+      document.getElementById('sbMeta').textContent = lines + 'L · ' + kb + 'K';
+    }
+  }
+
+  function renderStatus() {
+    var b = B();
+    if (!b) {
+      document.getElementById('sbState').textContent = 'no bridge';
+      return;
+    }
+    try {
+      var st = JSON.parse(b.getStatusJson());
+
+      // Auto mode: highlighted while ON
+      var bAuto = document.getElementById('spBtnAuto');
+      bAuto.className = st.autoMode ? 'btn on' : 'btn muted';
+      bAuto.style.color = '';
+      document.getElementById('spLblAuto').textContent = st.autoMode ? 'Auto' : 'Man';
+
+      var bPush = document.getElementById('spBtnPush');
+      var bDiff = document.getElementById('spBtnDiff');
+      document.getElementById('quickPushBtn').style.display = st.dirtyCount > 0 ? 'flex' : 'none';
+      if (st.dirtyCount > 0) {
+        bPush.className = 'btn dirty';
+        bPush.style.color = '';
+        document.getElementById('spLblPush').textContent = 'Push ' + st.dirtyCount;
+        bDiff.className = 'btn info';
+        document.getElementById('spLblDiff').textContent = 'Diff ' + st.dirtyCount;
+      } else {
+        bPush.className = 'btn';
+        bPush.style.color = 'var(--blue)';
+        document.getElementById('spLblPush').textContent = 'Push';
+        bDiff.className = 'btn';
+        document.getElementById('spLblDiff').textContent = 'Diff';
+      }
+
+      document.getElementById('spBtnUndo').disabled = !(st.undoCount > 0);
+      document.getElementById('spBtnRedo').disabled = !(st.redoCount > 0);
+
+      document.getElementById('sbUndo').textContent = '↺' + (st.undoCount || 0) + '/' + (st.redoCount || 0) + (st.dirtyCount ? ' · ' + st.dirtyCount + '*' : '');
+      document.getElementById('sbState').textContent = (st.autoMode ? 'AUTO' : 'MAN') + ' · v' + st.versionName;
+      if (viewMode !== 'code') {
+        document.getElementById('sbMeta').textContent = (st.ghLabel || 'CFG NOT SET');
+      }
+      updateStatusBarLocal();
+    } catch (e) {}
+  }
+
+  // ---------- Preview of the chosen HTML file ----------
+  function hashText(t) {
+    var h = 5381;
+    for (var i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0;
+    return h;
+  }
+
+  function showPreviewHint(msg) {
+    document.getElementById('appFrame').style.display = 'none';
+    var hint = document.getElementById('previewHint');
+    hint.style.display = 'flex';
+    hint.textContent = msg;
+    previewSig = '';
+  }
+
+  function readPreviewFileFromNative() {
+    var b = B();
+    if (b && typeof b.getPreviewFile === 'function') {
+      try { previewFile = String(b.getPreviewFile() || ''); } catch (e) {}
+    }
+  }
+
+  // force = true reloads the app; force = false reloads only when the file's text changed (keeps the app's state otherwise)
+  function loadPreview(force) {
+    if (window.top !== window) return;   // never nest the patcher inside a preview
+    var b = B();
+    if (!b || typeof b.readWorkspaceFile !== 'function') { showPreviewHint('No native bridge: open this inside the app.'); return; }
+    if (!previewFile) {
+      showPreviewHint('No preview file chosen.\nOpen the menu, tap Files and tap an .html file,\nor set one in Config.');
+      return;
+    }
+    if (!canPreview(previewFile)) {
+      showPreviewHint('This file can not be previewed:\n' + previewFile + '\nPick another .html file.');
+      return;
+    }
+    var txt = '';
+    try { txt = String(b.readWorkspaceFile(previewFile) || ''); } catch (e) {}
+    if (!txt) {
+      showPreviewHint('Preview file is not in the workspace:\n' + previewFile + '\nTap Sync, or pick another file.');
+      return;
+    }
+    var sig = previewFile + '|' + txt.length + '|' + hashText(txt);
+    if (!force && sig === previewSig) return;
+    previewSig = sig;
+    var frame = document.getElementById('appFrame');
+    document.getElementById('previewHint').style.display = 'none';
+    frame.style.display = 'block';
+    var url = '';
+    if (typeof b.getFileUrl === 'function') { try { url = String(b.getFileUrl(previewFile) || ''); } catch (e) {} }
+    if (url) { frame.removeAttribute('srcdoc'); frame.src = url; }
+    else { frame.srcdoc = txt; }
+  }
+
+  function reloadPreviewFrame() {
+    readPreviewFileFromNative();
+    loadFileTree();
+    loadPreview(true);
+    updateStatusBarLocal();
+  }
+
+  window.onNativeEvent = function () { renderStatus(); };
+  window.onWorkspaceChanged = function () {
+    readPreviewFileFromNative();   // Config may have changed the preview file
+    renderStatus();
+    loadFileTree();
+    if (viewMode === 'code' && !codeDirty) reloadActiveCode();
+    else if (viewMode !== 'code') loadPreview(false);   // a patch / undo / sync may have changed the previewed file
+  };
+  window.addEventListener('resize', function () { if ($menu.classList.contains('open')) updateMenuPosition(); });
+  readPreviewFileFromNative();
+  loadFileTree();
+  loadPreview(true);
+  renderStatus();
+  updateStatusBarLocal();
+</script>
+</body>
+</html>

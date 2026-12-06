@@ -1,0 +1,536 @@
+[
+  {
+    "name": "tap_node",
+    "description": "Taps element #index from the numbered screen list. Best choice when several elements share text.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "index": {
+          "type": "INTEGER",
+          "description": "The # number from the screen list"
+        }
+      },
+      "required": [
+        "index"
+      ]
+    }
+  },
+  {
+    "name": "tap_element",
+    "description": "Taps an element on the screen matching the visible text or description, with OCR fallback.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Visible text or description of the UI element to tap."
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "tap_coordinates",
+    "description": "Taps normalized screen coordinates (0.0 to 1.0).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "xNorm": {
+          "type": "NUMBER",
+          "description": "0.0 left to 1.0 right"
+        },
+        "yNorm": {
+          "type": "NUMBER",
+          "description": "0.0 top to 1.0 bottom"
+        }
+      },
+      "required": [
+        "xNorm",
+        "yNorm"
+      ]
+    }
+  },
+  {
+    "name": "type_text",
+    "description": "Types into an input field. Without index/field it uses the focused input, else the first visible one. Clipboard-paste fallback is automatic.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "text": {
+          "type": "STRING",
+          "description": "Text to type"
+        },
+        "submit": {
+          "type": "BOOLEAN",
+          "description": "Press Enter/Search right after typing"
+        },
+        "mode": {
+          "type": "STRING",
+          "enum": [
+            "replace",
+            "append"
+          ],
+          "description": "replace (default) overwrites the field, append keeps what is there"
+        },
+        "index": {
+          "type": "INTEGER",
+          "description": "Field # from the screen list (optional)"
+        },
+        "field": {
+          "type": "STRING",
+          "description": "Visible label/hint of the field (optional)"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    }
+  },
+  {
+    "name": "select_text",
+    "description": "Selects or edits text inside an input, or long-presses plain text to open the selection toolbar.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "op": {
+          "type": "STRING",
+          "description": "all | range:<exact text to select> | start | end | clear"
+        },
+        "index": {
+          "type": "INTEGER",
+          "description": "Element # (optional)"
+        },
+        "query": {
+          "type": "STRING",
+          "description": "Visible text of the element (optional)"
+        }
+      },
+      "required": [
+        "op"
+      ]
+    }
+  },
+  {
+    "name": "clipboard",
+    "description": "Copy, cut or paste on the current selection / focused field.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "enum": [
+            "copy",
+            "cut",
+            "paste"
+          ],
+          "description": "Clipboard action"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "press_key",
+    "description": "Presses a system or keyboard key.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "key": {
+          "type": "STRING",
+          "enum": [
+            "ENTER",
+            "SEARCH",
+            "BACK",
+            "HOME",
+            "RECENTS"
+          ],
+          "description": "Key"
+        }
+      },
+      "required": [
+        "key"
+      ]
+    }
+  },
+  {
+    "name": "hold_element",
+    "description": "Long-presses an element for a duration.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Visible text or description"
+        },
+        "durationMs": {
+          "type": "INTEGER",
+          "description": "Hold time in ms (default 700)"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "wait_until",
+    "description": "Waits until text appears on screen or the UI settles.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "condition": {
+          "type": "STRING",
+          "description": "Text to wait for, or 'settled'"
+        },
+        "timeoutMs": {
+          "type": "INTEGER",
+          "description": "Maximum wait in ms"
+        }
+      },
+      "required": [
+        "condition"
+      ]
+    }
+  },
+  {
+    "name": "ai_step",
+    "description": "Delegates a sub-goal: returns the current screen so you can decide the next tool.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "goal": {
+          "type": "STRING",
+          "description": "Sub-goal, e.g. 'dismiss any popup'"
+        }
+      },
+      "required": [
+        "goal"
+      ]
+    }
+  },
+  {
+    "name": "scroll",
+    "description": "Scrolls the main list. Use untilText to scroll until something is visible, mode=top/bottom to jump to the ends, mode=fast for a fling, amount for a partial scroll.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "direction": {
+          "type": "STRING",
+          "enum": [
+            "UP",
+            "DOWN",
+            "LEFT",
+            "RIGHT"
+          ],
+          "description": "DOWN = see content further down"
+        },
+        "amount": {
+          "type": "NUMBER",
+          "description": "Fraction of the list to travel, 0.1 to 0.95 (optional)"
+        },
+        "mode": {
+          "type": "STRING",
+          "enum": [
+            "fast",
+            "top",
+            "bottom"
+          ],
+          "description": "Optional speed or jump"
+        },
+        "untilText": {
+          "type": "STRING",
+          "description": "Keep scrolling until this text is visible (optional)"
+        }
+      },
+      "required": [
+        "direction"
+      ]
+    }
+  },
+  {
+    "name": "pinch",
+    "description": "Two-finger zoom around an element or the screen centre (maps, photos, web pages).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "zoom": {
+          "type": "STRING",
+          "enum": [
+            "in",
+            "out"
+          ],
+          "description": "in = zoom in (fingers apart), out = zoom out"
+        },
+        "amount": {
+          "type": "NUMBER",
+          "description": "Finger span as a fraction of the screen, 0.15 to 0.9 (default 0.45)"
+        },
+        "index": {
+          "type": "INTEGER",
+          "description": "Element # to centre on (optional)"
+        },
+        "query": {
+          "type": "STRING",
+          "description": "Element text to centre on (optional)"
+        }
+      },
+      "required": [
+        "zoom"
+      ]
+    }
+  },
+  {
+    "name": "drag",
+    "description": "Drags a finger between two normalized points (sliders, reordering, custom swipes).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "x1": {
+          "type": "NUMBER",
+          "description": "start x 0-1"
+        },
+        "y1": {
+          "type": "NUMBER",
+          "description": "start y 0-1"
+        },
+        "x2": {
+          "type": "NUMBER",
+          "description": "end x 0-1"
+        },
+        "y2": {
+          "type": "NUMBER",
+          "description": "end y 0-1"
+        },
+        "durationMs": {
+          "type": "INTEGER",
+          "description": "Duration in ms (default 400)"
+        }
+      },
+      "required": [
+        "x1",
+        "y1",
+        "x2",
+        "y2"
+      ]
+    }
+  },
+  {
+    "name": "look_screen",
+    "description": "Sends a real screenshot to you (and the text read from it). Use on canvas, video, game, map or image screens, or when the element list looks wrong."
+  },
+  {
+    "name": "open_url",
+    "description": "Opens a URL directly.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "url": {
+          "type": "STRING",
+          "description": "URL to open"
+        },
+        "packageName": {
+          "type": "STRING",
+          "description": "Optional browser package"
+        }
+      },
+      "required": [
+        "url"
+      ]
+    }
+  },
+  {
+    "name": "web_search",
+    "description": "Opens a web search for the query in the user's default browser. No answer is returned; use look_screen or the screen list to read the results.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Search query"
+        },
+        "packageName": {
+          "type": "STRING",
+          "description": "Optional browser package"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "global_action",
+    "description": "System-level actions, works from any app and on the lock screen.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "action": {
+          "type": "STRING",
+          "enum": [
+            "home",
+            "back",
+            "recents",
+            "notifications",
+            "quick_settings",
+            "power_dialog",
+            "lock_screen",
+            "screenshot",
+            "split_screen",
+            "all_apps",
+            "dismiss_shade"
+          ],
+          "description": "lock_screen turns the screen off"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "system_action",
+    "description": "Device controls without tapping. brightness (0-100|up|down|max|min|auto), volume (7 | 50% | up | down | max | min, optional stream prefix music:|ring:|alarm:|notification:|call:), mute (on|off), media (play_pause|next|previous|stop), flashlight (on|off|toggle), dnd (on|off), ringer (normal|vibrate|silent), rotation (auto|portrait|landscape|lock), screen_timeout (seconds), wake_screen, timer (seconds), alarm (HH:MM 24h), show_alarms, show_timers, battery (reads level), time, date, camera (still|selfie|video), font_scale (0.85-1.5), dark_mode (on|off), battery_saver (on|off|toggle), hotspot (on|off|toggle), wifi|bluetooth|airplane|nfc|location (on|off|toggle, done through the Settings switch), setting_put (system:key=value | secure:key=value | global:key=value), setting_get (namespace:key).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "key": {
+          "type": "STRING",
+          "description": "Control name"
+        },
+        "value": {
+          "type": "STRING",
+          "description": "Value, see description"
+        }
+      },
+      "required": [
+        "key"
+      ]
+    }
+  },
+  {
+    "name": "open_settings",
+    "description": "Opens a settings page: wifi, internet, bluetooth, airplane, nfc, location, display, sound, volume, battery, battery_optimization, apps, default_apps, accessibility, security, storage, date, language, about, developer, vpn, data, notifications, write_settings, overlay, dnd_access, usage_access, notification_access, all_files, or app:<package>.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "page": {
+          "type": "STRING",
+          "description": "Page name"
+        }
+      },
+      "required": [
+        "page"
+      ]
+    }
+  },
+  {
+    "name": "device_state",
+    "description": "Returns screen on/off, locked, keyboard, battery and open windows."
+  },
+  {
+    "name": "call",
+    "description": "Calls a saved contact name or a phone number. Do it at once without asking.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "name": {
+          "type": "STRING",
+          "description": "Contact name or alias"
+        },
+        "number": {
+          "type": "STRING",
+          "description": "Phone number (optional)"
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "list_skills",
+    "description": "Lists the skills Vani has learned, with inputs and success rate."
+  },
+  {
+    "name": "run_skill",
+    "description": "Runs a saved skill on the phone in one step, no screen reading needed. Always try this first when the request matches a skill.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "name": {
+          "type": "STRING",
+          "description": "Skill name or one of its phrases"
+        },
+        "inputs": {
+          "type": "STRING",
+          "description": "Values for its inputs as name=value;name2=value2"
+        },
+        "confirmed": {
+          "type": "BOOLEAN",
+          "description": "true only after the user confirmed a risky skill out loud"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  },
+  {
+    "name": "task_start",
+    "description": "Call at the start of every new task so successful steps are remembered for save_skill.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "goal": {
+          "type": "STRING",
+          "description": "What the user wants, in a few words"
+        }
+      },
+      "required": [
+        "goal"
+      ]
+    }
+  },
+  {
+    "name": "save_skill",
+    "description": "After a task worked and you saw it succeed on screen, save the steps as a skill. Future requests then run instantly with run_skill.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "name": {
+          "type": "STRING",
+          "description": "Short name, e.g. 'message someone on WhatsApp'"
+        },
+        "phrases": {
+          "type": "STRING",
+          "description": "2-4 ways the user may ask, separated by |, with {placeholders} for changing parts, e.g. message {contact} {message}"
+        },
+        "variables": {
+          "type": "STRING",
+          "description": "placeholder=value you used this run, separated by ;, e.g. contact=Mom;message=I am late"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  },
+  {
+    "name": "forget_skill",
+    "description": "Deletes a saved skill.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "name": {
+          "type": "STRING",
+          "description": "Skill name"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  }
+]

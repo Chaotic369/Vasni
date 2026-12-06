@@ -1,0 +1,193 @@
+name: Custom Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_name:
+        description: "App name"
+        required: false
+        default: "Vani"
+      app_version:
+        description: "App version (for example 1.0.0)"
+        required: false
+        default: "1.0.0"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+          validate-wrappers: false
+
+      - name: Locate Android project root
+        run: |
+          MANIFEST=$(find . -maxdepth 6 -path '*/app/src/main/AndroidManifest.xml' -not -path '*/.git/*' | head -n 1)
+          if [ -z "$MANIFEST" ]; then
+            echo "::error::app/src/main/AndroidManifest.xml not found in this branch."
+            echo "Files currently in repo (depth 3):"
+            find . -maxdepth 3 -not -path '*/.git/*' | sort
+            exit 1
+          fi
+          ANDROID_DIR="${MANIFEST%/app/src/main/AndroidManifest.xml}"
+          echo "Detected ANDROID_DIR=$ANDROID_DIR"
+          echo "ANDROID_DIR=$ANDROID_DIR" >> "$GITHUB_ENV"
+
+      - name: Patch app name and version
+        env:
+          APP_NAME: ${{ github.event.inputs.app_name || 'Vani' }}
+          APP_VERSION: ${{ github.event.inputs.app_version || '1.0.0' }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from xml.sax.saxutils import escape
+
+          base = os.environ["ANDROID_DIR"]
+          name = os.environ["APP_NAME"].strip() or "Vani"
+          ver = os.environ["APP_VERSION"].strip() or "1.0.0"
+          nums = (re.findall(r"\d+", ver) + ["0", "0", "0"])[:3]
+          code = max(1, int(nums[0]) * 10000 + int(nums[1]) * 100 + int(nums[2]))
+
+          mpath = os.path.join(base, "app/src/main/AndroidManifest.xml")
+          with open(mpath, encoding="utf-8") as f:
+              m = f.read()
+          label = escape(name, {'"': "&quot;"})
+          pat = re.compile(r'(<application\b[^>]*?android:label=")[^"]*(")', re.S)
+          if pat.search(m):
+              m = pat.sub(lambda x: x.group(1) + label + x.group(2), m, count=1)
+          else:
+              m = re.sub(r"<application\b", lambda x: '<application android:label="' + label + '"', m, count=1)
+          with open(mpath, "w", encoding="utf-8") as f:
+              f.write(m)
+
+          spath = os.path.join(base, "app/src/main/res/values/strings.xml")
+          if os.path.exists(spath):
+              with open(spath, encoding="utf-8") as f:
+                  s = f.read()
+              val = escape(name).replace("'", "\\'")
+              s = re.sub(
+                  r'(<string name="app_name">)[^<]*(</string>)',
+                  lambda x: x.group(1) + val + x.group(2),
+                  s,
+                  count=1,
+              )
+              with open(spath, "w", encoding="utf-8") as f:
+                  f.write(s)
+
+          done = False
+          for fn in ("app/build.gradle.kts", "app/build.gradle"):
+              gpath = os.path.join(base, fn)
+              if not os.path.exists(gpath):
+                  continue
+              with open(gpath, encoding="utf-8") as f:
+                  g = f.read()
+              g = re.sub(
+                  r'(versionName\s*=?\s*)["\'][^"\']*["\']',
+                  lambda x: x.group(1) + '"' + ver + '"',
+                  g,
+                  count=1,
+              )
+              g = re.sub(
+                  r"(versionCode\s*=?\s*)\d+",
+                  lambda x: x.group(1) + str(code),
+                  g,
+                  count=1,
+              )
+              with open(gpath, "w", encoding="utf-8") as f:
+                  f.write(g)
+              print("Patched", gpath)
+              done = True
+              break
+          if not done:
+              raise SystemExit("No app/build.gradle(.kts) found in " + base)
+          print("name =", name, "| versionName =", ver, "| versionCode =", code)
+          PY
+
+      - name: Inject launcher icon
+        run: |
+          ICON=""
+          if [ -f build-icon.png ]; then
+            ICON="build-icon.png"
+          elif [ -f "$ANDROID_DIR/build-icon.png" ]; then
+            ICON="$ANDROID_DIR/build-icon.png"
+          fi
+
+          if [ -n "$ICON" ]; then
+            pip install --quiet pillow
+            ICON_PATH="$ICON" python3 - <<'PY'
+          import os, re
+          from PIL import Image, ImageDraw
+
+          base = os.environ["ANDROID_DIR"]
+          res = os.path.join(base, "app/src/main/res")
+          sizes = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
+          src = Image.open(os.environ["ICON_PATH"]).convert("RGBA")
+          w, h = src.size
+          s = min(w, h)
+          src = src.crop(((w - s) // 2, (h - s) // 2, (w - s) // 2 + s, (h - s) // 2 + s))
+          for dens, px in sizes.items():
+              d = os.path.join(res, "mipmap-" + dens)
+              os.makedirs(d, exist_ok=True)
+              img = src.resize((px, px), Image.LANCZOS)
+              img.save(os.path.join(d, "ic_launcher.png"))
+              mask = Image.new("L", (px, px), 0)
+              ImageDraw.Draw(mask).ellipse((0, 0, px - 1, px - 1), fill=255)
+              rnd = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+              rnd.paste(img, (0, 0), mask)
+              rnd.save(os.path.join(d, "ic_launcher_round.png"))
+
+          for n in ("ic_launcher.xml", "ic_launcher_round.xml"):
+              p = os.path.join(res, "mipmap-anydpi-v26", n)
+              if os.path.exists(p):
+                  os.remove(p)
+
+          mpath = os.path.join(base, "app/src/main/AndroidManifest.xml")
+          with open(mpath, encoding="utf-8") as f:
+              m = f.read()
+          pat = re.compile(r'(<application\b[^>]*?android:icon=")[^"]*(")', re.S)
+          if pat.search(m):
+              m = pat.sub(lambda x: x.group(1) + "@mipmap/ic_launcher" + x.group(2), m, count=1)
+          else:
+              m = re.sub(r"<application\b", '<application android:icon="@mipmap/ic_launcher"', m, count=1)
+          if 'android:roundIcon=' not in m:
+              m = re.sub(r"<application\b", '<application android:roundIcon="@mipmap/ic_launcher_round"', m, count=1)
+          with open(mpath, "w", encoding="utf-8") as f:
+              f.write(m)
+          print("Icon injected and manifest updated")
+          PY
+          else
+            echo "build-icon.png not found, keeping the default icon"
+          fi
+
+      - name: Build debug APK (personal flavor)
+        working-directory: ${{ env.ANDROID_DIR }}
+        shell: bash
+        run: gradle assemblePersonalDebug --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: Show compile errors
+        if: failure()
+        working-directory: ${{ env.ANDROID_DIR }}
+        run: |
+          echo "=== COMPILER ERRORS ==="
+          grep -nE "^e: |\[ksp\]|error:|Unresolved|cannot be provided|MissingBinding" build.log | head -60 || true
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event.inputs.app_name || 'Vani' }}
+          path: ${{ env.ANDROID_DIR }}/app/build/outputs/apk/personal/debug/app-personal-debug.apk
+          if-no-files-found: error
