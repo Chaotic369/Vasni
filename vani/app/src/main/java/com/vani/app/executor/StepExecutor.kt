@@ -287,8 +287,8 @@ class StepExecutor(
                                     driver.settle(150)
                                 }
                                 val full = (if (append && !n.showingHint) (n.text ?: "") else "") + value
-                                fun verified(): Boolean = full.isEmpty() ||
-                                    driver.root()?.walk()?.any { it.editable && (it.text?.contains(value, true) == true || it.text?.contains(full, true) == true) } == true
+                                                        suspend fun verified(): Boolean = full.isEmpty() ||
+                                                            driver.root()?.walk()?.any { it.editable && (it.text?.contains(value, true) == true || it.text?.contains(full, true) == true) } == true
                                 val setOk = n.setText(full)
                                 if (setOk) {
                                     driver.settle(250)
