@@ -10,7 +10,7 @@ sealed interface PlanResult {
 
 object PlanValidator {
     private val dirs = setOf("up", "down", "left", "right")
-    private const val MAX_STEPS = 40
+    private const val MAX_STEPS = 80
 
     fun validate(plan: Plan, installed: Set<String>): PlanResult {
         val errors = mutableListOf<String>()

@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class LocalLive(private val app: VaniApp, private val live: LiveSession) {
     companion object {
-            private const val MAX_STEPS = 28
+            private const val MAX_STEPS = 60
             private const val KEEP_TURNS = 12
             private val STOP = Regex("^(stop|stop talking|cancel|never ?mind|enough|quiet|be quiet|shut up|chup|ruko|band karo)[.!]?$", RegexOption.IGNORE_CASE)
             private const val EXTRA = """
