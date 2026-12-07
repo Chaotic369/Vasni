@@ -147,7 +147,7 @@ class WebBridge(private val a: MainActivity) {
     private fun mediaController(): android.media.session.MediaController? = try {
         val msm = a.getSystemService(Context.MEDIA_SESSION_SERVICE) as android.media.session.MediaSessionManager
         val l = msm.getActiveSessions(android.content.ComponentName(a, com.vani.app.executor.NotificationCleaner::class.java))
-        val pl = l.filter { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING }
+        val pl = l.filter { val st = it.playbackState?.state; st == android.media.session.PlaybackState.STATE_PLAYING || st == android.media.session.PlaybackState.STATE_BUFFERING }
         pl.firstOrNull { !it.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank() } ?: pl.firstOrNull() ?: l.firstOrNull()
     } catch (e: Exception) { null }
 

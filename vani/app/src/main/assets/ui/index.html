@@ -1400,7 +1400,7 @@ try{native('liveChat').then(v=>{S.lchat=v||[];renderChat()}).catch(()=>{})}catch
   skb.addEventListener('pointermove',ev=>{if(sk)skAt(ev)});
   skb.addEventListener('pointerup',()=>{if(!sk)return;sk=false;const ms=Math.round(skf*media.dur);media.pos=ms;media.t0=performance.now();native('mediaCtl',{c:'seek',ms:ms}).then(()=>setTimeout(poll,500)).catch(fail)});
   skb.addEventListener('pointercancel',()=>{sk=false});
-  ACT.mOpen=()=>{np.classList.toggle('open')};
+  ACT.mOpen=()=>{if(media&&media.basic&&HAS){native('requestPerm',{id:'media'}).catch(fail);return}np.classList.toggle('open')};
   ACT.mClose=()=>{dis=curKey;media=null;np.classList.remove('open');upd()};
   ACT.mLoop=()=>{loopOn=!loopOn;$('npl').classList.toggle('on',loopOn)};
 
@@ -1417,7 +1417,7 @@ try{native('liveChat').then(v=>{S.lchat=v||[];renderChat()}).catch(()=>{})}catch
     {const tl=(S.lchat||[]).filter(x=>x.kind==='you'||x.kind==='vani'),tx=tl[tl.length-1],tt=$('npt');
      const v=S.live&&tx?(tx.kind==='you'?'You · ':'Vani · ')+subtitleOf(tx.text):'';if(tt.textContent!==v)tt.textContent=v}
     let name,sub,icon,img='',ctl=false,pl=false;
-    name=media.title||'Music playing';sub=media.artist||(media.title?'':'Now playing');img=media.art||'';icon='music';ctl=!!media.title&&HAS;pl=true;
+    name=media.title||'Music playing';sub=media.artist||(media.title?'':(media.basic?'Tap to allow media access':'Now playing'));img=media.art||'';icon='music';ctl=!!media.title&&HAS;pl=true;
     const k=[spk,name,sub,img.length,ctl,pl].join('|');
     if(k===nk)return;nk=k;
     $('npa').className='npa'+((spk||pl)?' on':'');
