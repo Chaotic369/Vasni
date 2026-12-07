@@ -1411,13 +1411,13 @@ try{native('liveChat').then(v=>{S.lchat=v||[];renderChat()}).catch(()=>{})}catch
   function upd(){
     spk=false;
     {const h=$('htx'),c=!!(h&&!h.hidden&&h.querySelector('.cap:not(.off)'));if(np.classList.contains('capon')!==c)np.classList.toggle('capon',c)}
-    const show=!!(media&&media.playing);
+    const show=!!(media&&(media.playing||(media.title&&!media.basic)));
     if(np.hidden===show)np.hidden=!show;
     if(!show){nk='';np.classList.remove('open');return}
     {const tl=(S.lchat||[]).filter(x=>x.kind==='you'||x.kind==='vani'),tx=tl[tl.length-1],tt=$('npt');
      const v=S.live&&tx?(tx.kind==='you'?'You · ':'Vani · ')+subtitleOf(tx.text):'';if(tt.textContent!==v)tt.textContent=v}
     let name,sub,icon,img='',ctl=false,pl=false;
-    name=media.title||'Music playing';sub=media.artist||(media.title?'':(media.basic?'Tap to allow media access':'Now playing'));img=media.art||'';icon='music';ctl=!!media.title&&HAS;pl=true;
+    name=media.title||'Music playing';sub=media.artist||(media.title?'':(media.basic?'Tap to allow media access':'Now playing'));img=media.art||'';icon='music';ctl=!!media.title&&HAS;pl=!!media.playing;
     const k=[spk,name,sub,img.length,ctl,pl].join('|');
     if(k===nk)return;nk=k;
     $('npa').className='npa'+((spk||pl)?' on':'');
