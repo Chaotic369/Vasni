@@ -120,6 +120,7 @@ class WebBridge(private val a: MainActivity) {
         P("dnd", "Do Not Disturb access", "Lets Live mode switch Do Not Disturb on and off.", "ondemand") { (a.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager).isNotificationPolicyAccessGranted },
         P("secure", "Secure settings (adb grant)", "Optional power access: one-time command from a PC, adb shell pm grant com.vani.app android.permission.WRITE_SECURE_SETTINGS. Unlocks writing secure/global settings.", "ondemand") { has(Manifest.permission.WRITE_SECURE_SETTINGS) },
         P("phone", "Phone", "Place calls directly for “call mom”. Without it Vani opens the dialer instead.", "ondemand") { has(Manifest.permission.CALL_PHONE) },
+        P("media", "Notification access (music)", "Optional: lets Home show the playing song's thumbnail and title with a live visualizer.", "ondemand") { androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(a).contains(a.packageName) },
     )
     private fun permsJson() = buildJsonArray { perms.forEach { p -> addJsonObject { put("id", p.id); put("title", p.title); put("why", p.why); put("group", p.group); put("granted", p.granted()) } } }
 
@@ -136,6 +137,105 @@ class WebBridge(private val a: MainActivity) {
             "phone" -> rt(Manifest.permission.CALL_PHONE)
             "writesettings" -> sys(Settings.ACTION_MANAGE_WRITE_SETTINGS, true)
             "dnd" -> sys(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+            "media" -> sys(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        }
+    }
+
+    private var mediaKey = ""
+    private var mediaArt = ""
+
+    private fun mediaController(): android.media.session.MediaController? = try {
+        val msm = a.getSystemService(Context.MEDIA_SESSION_SERVICE) as android.media.session.MediaSessionManager
+        val l = msm.getActiveSessions(android.content.ComponentName(a, com.vani.app.executor.NotificationCleaner::class.java))
+        val pl = l.filter { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING }
+        pl.firstOrNull { !it.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank() } ?: pl.firstOrNull() ?: l.firstOrNull()
+    } catch (e: Exception) { null }
+
+    private fun mediaAppLabel(pkg: String): String = runCatching {
+        a.packageManager.getApplicationLabel(a.packageManager.getApplicationInfo(pkg, 0)).toString()
+    }.getOrDefault(pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() })
+
+    private fun mediaJson(force: Boolean): JsonElement {
+        val c = mediaController()
+        if (c == null) {
+            val am = a.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            return if (am.isMusicActive) buildJsonObject { put("playing", true); put("title", ""); put("artist", ""); put("art", ""); put("same", false); put("basic", true) } else JsonNull
+        }
+        val md = c.metadata
+        val isPlaying = c.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING
+        val rawTitle = md?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }
+            ?: md?.getString(android.media.MediaMetadata.METADATA_KEY_DISPLAY_TITLE)?.takeIf { it.isNotBlank() } ?: ""
+        if (rawTitle.isBlank() && !isPlaying) return JsonNull
+        val title = rawTitle.ifBlank { mediaAppLabel(c.packageName ?: "") }
+        val artist = md?.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() }
+            ?: md?.getString(android.media.MediaMetadata.METADATA_KEY_ALBUM_ARTIST)?.takeIf { it.isNotBlank() }
+            ?: md?.getString(android.media.MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)?.takeIf { it.isNotBlank() }
+            ?: md?.getString(android.media.MediaMetadata.METADATA_KEY_AUTHOR)?.takeIf { it.isNotBlank() }
+            ?: if (rawTitle.isBlank()) "" else mediaAppLabel(c.packageName ?: "")
+        val key = "${c.packageName}|$title|$artist"
+        val fresh = force || key != mediaKey || mediaArt.isEmpty()
+        if (fresh) {
+            mediaKey = key
+            var bmp: Bitmap? = md?.getBitmap(android.media.MediaMetadata.METADATA_KEY_ART)
+                ?: md?.getBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: md?.getBitmap(android.media.MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            if (bmp == null) {
+                val us = md?.getString(android.media.MediaMetadata.METADATA_KEY_ART_URI)
+                    ?: md?.getString(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+                    ?: md?.getString(android.media.MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
+                if (!us.isNullOrBlank() && (us.startsWith("content:") || us.startsWith("file:"))) {
+                    bmp = runCatching { a.contentResolver.openInputStream(Uri.parse(us))?.use { android.graphics.BitmapFactory.decodeStream(it) } }.getOrNull()
+                }
+            }
+            mediaArt = if (bmp != null) runCatching {
+                val sm = Bitmap.createScaledBitmap(bmp, 160, 160, true)
+                val bo = ByteArrayOutputStream(); sm.compress(Bitmap.CompressFormat.JPEG, 80, bo)
+                "data:image/jpeg;base64," + Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP)
+            }.getOrDefault("") else ""
+        }
+        val ps = c.playbackState
+        val playing = ps?.state == android.media.session.PlaybackState.STATE_PLAYING
+        val dur = md?.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+        var pos = (ps?.position ?: 0L).coerceAtLeast(0L)
+        if (playing && ps != null) pos += ((android.os.SystemClock.elapsedRealtime() - ps.lastPositionUpdateTime) * ps.playbackSpeed).toLong()
+        if (dur > 0) pos = pos.coerceIn(0L, dur)
+        return buildJsonObject {
+            put("playing", playing); put("title", title); put("artist", artist); put("app", c.packageName ?: "")
+            put("dur", dur); put("pos", pos)
+            put("vol", (a.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).let { it.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() / it.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC) })
+            put("art", if (fresh) mediaArt else ""); put("same", !fresh); put("basic", false)
+        }
+    }
+
+    private var duckReq: android.media.AudioFocusRequest? = null
+
+    private fun mediaDuck(on: Boolean) {
+        val am = a.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        if (on) {
+            if (duckReq != null) return
+            val r = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setOnAudioFocusChangeListener { _ -> }
+                .build()
+            if (am.requestAudioFocus(r) == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED) duckReq = r
+        } else {
+            duckReq?.let { am.abandonAudioFocusRequest(it) }
+            duckReq = null
+        }
+    }
+
+    private fun mediaCtl(cmd: String, ms: Long = 0L) {
+        val mc = mediaController() ?: return
+        val t = mc.transportControls
+        when (cmd) {
+            "next" -> t.skipToNext()
+            "prev" -> t.skipToPrevious()
+            "seek" -> t.seekTo(ms)
+            "stop" -> t.stop()
+            "app" -> a.packageManager.getLaunchIntentForPackage(mc.packageName ?: "")?.let { a.startActivity(it) }
+            else -> if (mc.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING) t.pause() else t.play()
         }
     }
 
@@ -158,6 +258,10 @@ class WebBridge(private val a: MainActivity) {
         "perms" -> permsJson()
         "requestPerm" -> { requestPerm(q.str("id")); JsonNull }
         "openPatch" -> { a.startActivity(Intent(a, com.vani.app.selfpatch.DevPatchActivity::class.java)); JsonNull }
+        "media" -> mediaJson(q.bool("fresh"))
+        "mediaCtl" -> { mediaCtl(q.str("c"), q["ms"]?.jsonPrimitive?.longOrNull ?: 0L); JsonNull }
+        "mediaDuck" -> { mediaDuck(q.bool("on")); JsonNull }
+        "mediaVol" -> { val am = a.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager; val mx = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC); am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, ((q["v"]?.jsonPrimitive?.float ?: 0f) * mx + 0.5f).toInt().coerceIn(0, mx), 0); JsonNull }
         "icon" -> JsonPrimitive(iconData(q.str("p")))
         "installed" -> withContext(Dispatchers.Default) { buildJsonArray { app.repo.installedApps().forEach { x -> addJsonObject { put("p", x.packageName); put("label", x.label) } } } }
         "addApp" -> { val p = q.str("p").trim(); val manual = q.bool("manual")

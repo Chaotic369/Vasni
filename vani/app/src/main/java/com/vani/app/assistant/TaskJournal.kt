@@ -46,8 +46,11 @@ object TaskJournal {
     }
     fun latestUnsaved(c: Context): TaskRecord? = load(c).firstOrNull { it.steps.isNotEmpty() && it.savedAs.isBlank() }
     fun find(c: Context, q: String): TaskRecord? {
-        val n = q.trim().lowercase()
-        return load(c).firstOrNull { it.steps.isNotEmpty() && (it.goal.lowercase().contains(n) || it.contact.lowercase().contains(n) || it.savedAs.lowercase().contains(n)) }
+        val words = q.trim().lowercase().split(Regex("\\s+")).filter { it.length > 1 }
+        if (words.isEmpty()) return null
+        return load(c).firstOrNull { r ->
+            r.steps.isNotEmpty() && (r.goal + " " + r.contact + " " + r.savedAs).lowercase().let { hay -> words.all { w -> w in hay } }
+        }
     }
     fun markSaved(c: Context, id: Long, name: String, actionId: Long, contact: String) = synchronized(lock) {
         val all = read(c); val r = all.firstOrNull { it.id == id } ?: return@synchronized

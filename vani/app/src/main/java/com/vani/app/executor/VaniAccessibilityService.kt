@@ -132,7 +132,7 @@ class RealNode(private val n: AccessibilityNodeInfo, private val ctx: Context? =
                 )) != 0) {
                 lastUiEventMs = System.currentTimeMillis()
             }
-            recorder?.invoke(e)
+            runCatching { recorder?.invoke(e) }
         }
 
     /** Volume-key triggers. Power button cannot be observed by any third-party app. */

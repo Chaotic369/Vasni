@@ -54,7 +54,15 @@ object SkillCompiler {
     /** Replaces the literal values used in this run by {name} placeholders, so the skill works for other inputs. */
     fun templatize(steps: List<Step>, vars: Map<String, String>): List<Step> {
         val pairs = vars.filter { it.key.isNotBlank() && it.value.isNotBlank() }.entries.sortedByDescending { it.value.length }
-        fun sub(s: String?): String? { var t = s ?: return null; for ((k, v) in pairs) t = t.replace(v, "{${k.trim()}}", ignoreCase = true); return t }
+        fun sub(s: String?): String? {
+            var t = s ?: return null
+            for ((k, v) in pairs) {
+                val name = "{${k.trim()}}"
+                t = if (v.length < 3) { if (t.equals(v, ignoreCase = true)) name else t }
+                else Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(v) + "(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE).replace(t) { name }
+            }
+            return t
+        }
         return steps.map { st -> st.copy(value = if (st.type == StepType.LAUNCH) st.value else sub(st.value),
             target = st.target?.copy(text = sub(st.target.text), contentDesc = sub(st.target.contentDesc))) }
     }
@@ -70,7 +78,8 @@ class SkillEngine(private val app: VaniApp) {
 
     private fun draftName(r: TaskRecord): String {
         val time = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(r.startedAt.takeIf { it > 0 } ?: System.currentTimeMillis()))
-        return (r.goal.trim().take(32).ifBlank { "Task" }) + " (" + time + ")"
+        val base = r.goal.trim().take(32).ifBlank { r.pkg?.substringAfterLast('.')?.replaceFirstChar { it.uppercase() }?.let { "$it task" } ?: "Task" }
+        return "$base ($time)"
     }
 
     /** Saves the task right away. An empty name saves a draft; the model then asks the user for a name and calls rename(). */
@@ -80,6 +89,7 @@ class SkillEngine(private val app: VaniApp) {
         val clean = if (draft) draftName(rec) else name.trim()
         val steps = SkillCompiler.templatize(SkillCompiler.compact(rec.steps, rec.pkg), vars)
         if (steps.isEmpty()) return "Nothing to save: no successful screen actions were recorded for this task."
+        if (steps.all { it.type == StepType.LAUNCH }) return "Nothing to save: only opening the app was recorded, and opening an app already works by voice."
         val pkg = steps.firstOrNull { it.type == StepType.LAUNCH }?.value ?: rec.pkg ?: "android"
         val (apps, actions, _) = app.repo.snapshot()
         if (apps.none { it.packageName == pkg } && app.repo.isInstalled(pkg))

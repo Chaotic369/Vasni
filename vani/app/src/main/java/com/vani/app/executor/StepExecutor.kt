@@ -85,6 +85,13 @@ class StepExecutor(
                                 onSetSkipNext = { nextSkip -> skipNextOnFalse = nextSkip },
                                 onSetErrorPolicy = { policy -> errorPolicy = policy },
                             )
+                            val want = step.pkgAfter
+                            if (!want.isNullOrBlank()) {
+                                var waited = 0L
+                                while (driver.currentPackage() != want && waited < 2500L) { driver.pause(150); waited += 150 }
+                                val now = driver.currentPackage()
+                                if (now != want) throw StepFailure("After this step $want should be in front but ${now ?: "another screen"} is. It did not end where it did when it was learned.", acted = true)
+                            }
                             onEvent(StepEvent.Done(idx, note))
             } catch (e: CancellationException) {
                 throw e

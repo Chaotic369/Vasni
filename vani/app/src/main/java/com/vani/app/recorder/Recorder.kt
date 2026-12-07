@@ -23,6 +23,7 @@ class Recorder(private val ownPackage: String) {
     private var lastPkg: String? = null
     private var pendingText: Pair<Target, String>? = null
     private var lastScroll = 0L
+    private var lastTap: Pair<String, Long>? = null
 
     fun start(pkg: String?) { targetPackage = pkg; _steps.value = emptyList(); lastEventAt = System.currentTimeMillis(); lastPkg = null; pendingText = null; active.value = true
             VaniAccessibilityService.instance?.recorder = ::onEvent }
@@ -43,8 +44,13 @@ class Recorder(private val ownPackage: String) {
                 when (s.type) {
                     StepType.TAP, StepType.LONG_PRESS -> {
                         val cleanTarget = s.target?.let { t ->
-                            val preferred = t.contentDesc?.takeIf { it.isNotBlank() } ?: t.text?.takeIf { it.isNotBlank() }
-                            if (preferred != null) Target(contentDesc = t.contentDesc, text = t.text) else t
+                            fun stable(x: String?) = x?.takeIf { it.isNotBlank() && it.length <= 40 && it.none(Char::isDigit) }
+                            val txt = stable(t.text); val dsc = stable(t.contentDesc)
+                            val named = txt != null || dsc != null
+                            Target(
+                                viewId = if (named) null else t.viewId, text = txt, contentDesc = dsc,
+                                relX = if (named || t.viewId != null) null else t.relX, relY = if (named || t.viewId != null) null else t.relY,
+                            )
                         }
                         out += s.copy(target = cleanTarget)
                     }
@@ -61,7 +67,8 @@ class Recorder(private val ownPackage: String) {
                     else -> out += s
                 }
             }
-            return out
+            while (out.lastOrNull()?.type == StepType.WAIT_UNTIL) out.removeAt(out.lastIndex)
+            return out.filterIndexed { i, s -> !(s.type == StepType.WAIT_UNTIL && i > 0 && out[i - 1].type == StepType.WAIT_UNTIL) }
         }
     private fun flushText() { pendingText?.let { (t, v) -> add(Step(StepType.SET_TEXT, t, v)) }; pendingText = null }
 
@@ -82,11 +89,22 @@ class Recorder(private val ownPackage: String) {
         if (src?.isPassword == true) return            // never record password fields
         when (e.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> if (pkg != lastPkg) { flushText(); lastPkg = pkg; if (_steps.value.isEmpty() || _steps.value.last().type != StepType.LAUNCH || _steps.value.last().value != pkg) add(Step(StepType.LAUNCH, value = pkg)) }
-            AccessibilityEvent.TYPE_VIEW_CLICKED -> { if (src == null) return; flushText(); add(Step(StepType.TAP, targetOf(src, dm.widthPixels, dm.heightPixels))) }
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+                if (src == null) return
+                val tt = targetOf(src, dm.widthPixels, dm.heightPixels)
+                val key = "${tt.viewId}|${tt.text}|${tt.contentDesc}"
+                val nowTap = System.currentTimeMillis()
+                val prevTap = lastTap
+                if (prevTap != null && prevTap.first == key && nowTap - prevTap.second < 350) return
+                lastTap = key to nowTap
+                flushText(); add(Step(StepType.TAP, tt))
+            }
             AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> { if (src == null) return; flushText(); add(Step(StepType.LONG_PRESS, targetOf(src, dm.widthPixels, dm.heightPixels))) }
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
                 if (e.isPassword) return
                 val t = targetOf(src, dm.widthPixels, dm.heightPixels).copy(text = null, contentDesc = src?.hintText?.toString())
+                val prevPending = pendingText
+                if (prevPending != null && prevPending.first.viewId != t.viewId) flushText()   // a different field started: keep the first one's text
                 pendingText = t to (e.text?.joinToString("") ?: "")   // keep only the latest value
             }
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {

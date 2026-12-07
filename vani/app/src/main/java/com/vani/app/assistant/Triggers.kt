@@ -228,7 +228,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
     @Volatile private var micWanted = true
     @Volatile private var pendingText: String? = null
     private val display = ArrayList<LiveEntry>()
-    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> runCatching { android.util.Log.e("Vani", "Live error", e) } })
     private val http = OkHttpClient.Builder().readTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS).pingInterval(20, java.util.concurrent.TimeUnit.SECONDS).build()
         /** Live model for the current session, read from Settings when the session starts. */
         @Volatile private var liveModel = com.vani.app.data.DEFAULT_LIVE_MODEL
@@ -265,6 +265,34 @@ When you finish a task, say so in one short sentence. If the user says stop or g
     private var fastDone = false
     @Volatile private var lastUserText = ""
     @Volatile internal var askedAt = 0L
+    @Volatile private var payAskedAt = 0L
+    @Volatile private var payApprovedUntil = 0L
+    private val PAY_YES = Regex("(?i)^(yes|yeah|yep|yup|haan|han|ha|haa|ji|ji haan|kar do|karo|kar de|confirm|confirmed|pay|pay it|go ahead|ok|okay|theek hai|sure|do it)[.! ]*$")
+    private val PAY_RX = Regex("(?i)\\b(pay|paying|proceed|confirm|submit|send|transfer|done|ok|verify|approve|continue)\\b|✓|✔|➔|→")
+    private val PAY_CTX = Regex("(?i)upi pin|enter.{0,12}\\bpin\\b|\\bmpin\\b|proceed to pay|pay now|confirm payment|\\bpaying\\b|send money|make payment")
+    private val PIN_RX = Regex("(?i)upi pin|enter.{0,12}\\bpin\\b|\\bmpin\\b")
+
+    /** True when the screen asks for a PIN or password: nothing from it is photographed or sent anywhere. */
+    private suspend fun isPinScreen(drv: ScreenDriver): Boolean = runCatching {
+        drv.root()?.walk()?.any { n -> n.password || listOf(n.text, n.contentDesc).any { t -> t != null && PIN_RX.containsMatchIn(t) } } == true
+    }.getOrDefault(false)
+
+    /** Stops the final payment tap until the user has said yes out loud (the code checks the user's own words, not the model's claim). */
+    private fun requirePayApproval() {
+        val now = System.currentTimeMillis()
+        if (now < payApprovedUntil) { payApprovedUntil = 0L; return }
+        payAskedAt = now
+        throw StepFailure("PAYMENT NOT SENT. This would finish a payment. Read the amount and the receiver from the screen, say them out loud and ask the user: Shall I pay? Wait for the user's spoken yes, then repeat this same tap. Do not tap it before that and do not say it was paid.")
+    }
+
+    private suspend fun payGuard(drv: ScreenDriver, step: Step, label: String) {
+        if (step.type != StepType.TAP && step.type != StepType.SUBMIT) return
+        val l = label.ifBlank { step.target?.text ?: step.target?.contentDesc ?: "" }.trim()
+        if (step.type == StepType.TAP && (l.isBlank() || !PAY_RX.containsMatchIn(l))) return
+        val onPayScreen = runCatching { drv.root()?.walk()?.any { n -> listOf(n.text, n.contentDesc).any { t -> t != null && PAY_CTX.containsMatchIn(t) } } == true }.getOrDefault(false)
+        if (!onPayScreen) return
+        requirePayApproval()
+    }
     private var wakeRule = ""
     private var retries = 0
     private fun gating() = !localMode && app.latestPrefs.vaniFirst
@@ -721,10 +749,16 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         var desc = name
 
         /** Runs a step and, when it worked and changed something, remembers it for save_skill. */
-        suspend fun act(step: Step): String {
+        suspend fun act(step: Step, label: String = ""): String {
+            payGuard(drv, step, label)
             resolved = null
             val note = ex.runStep(step)
-            if (!note.contains("did not visibly change")) trace.add(learned(step, resolved, drv), drv.currentPackage())
+            if (!note.contains("did not visibly change")) {
+                val pk = drv.currentPackage()
+                val steady = pk != null && pk != "android" && !pk.contains("systemui") && !pk.contains("permissioncontroller")
+                val learnedStep = learned(step, resolved, drv)
+                trace.add(if (steady && (learnedStep.type == StepType.TAP || learnedStep.type == StepType.SUBMIT)) learnedStep.copy(pkgAfter = pk) else learnedStep, pk)
+            }
             return note
         }
         suspend fun posTarget(idx: Int): Target {
@@ -741,7 +775,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
         }
 
         if (name in setOf("launch_app", "open_url", "tap_node", "tap_element", "tap_coordinates", "double_tap", "type_text", "select_text", "clipboard", "press_key", "hold_element", "wait_until", "scroll", "pinch", "drag", "drag_node", "send_media", "whatsapp_message", "search_screen", "read_screen", "look_screen", "ai_step", "run_skill", "repeat_task")) {
-                    val blocked = ensureAwake(svc, drv)
+                    val blocked = try { ensureAwake(svc, drv) } catch (e: CancellationException) { throw e } catch (e: Throwable) { null }
                     if (blocked != null) return Res(false, blocked, name)
                 }
         return try {
@@ -764,6 +798,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 "look_screen" -> {
                                     desc = "Look at screen"
                                     runCatching { drv.snapshot() }
+                                    if (isPinScreen(drv)) throw StepFailure("This is a PIN or password screen: no screenshot is taken for privacy. Use the numbered screen list instead.")
                                     val bmp = ScreenOcr.screenshot(svc) ?: throw StepFailure("A screenshot is not possible here (Android 11+ needed, or the screen is protected or off).")
                                     val lines = ScreenOcr.lines(bmp)
                                     val (w, h) = drv.screenSize()
@@ -775,7 +810,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                                 }
                                 "task_start" -> { desc = "Task: ${s("goal")}"; autoSaveTask(); trace.begin(s("goal"), drv.currentPackage(), s("contact")); "Task started. Every step that works is remembered on the phone." }
                                 "tap_element" -> { val q = s("query"); val dbl = b("doubleTap"); desc = (if (dbl) "Double-tap " else "Tap ") + "\"$q\""; act(Step(StepType.TAP, Target(text = q, contentDesc = q), mode = if (dbl) "double" else null, timeoutMs = 6000, retries = 0)) }
-                                "tap_node" -> { val i = d("index")?.toInt() ?: throw StepFailure("tap_node needs index"); val dbl = b("doubleTap"); desc = (if (dbl) "Double-tap " else "Tap ") + "#$i"; act(Step(StepType.TAP, posTarget(i), mode = if (dbl) "double" else null, timeoutMs = 3000, retries = 0)) }
+                                "tap_node" -> { val i = d("index")?.toInt() ?: throw StepFailure("tap_node needs index"); val dbl = b("doubleTap"); desc = (if (dbl) "Double-tap " else "Tap ") + "#$i"; act(Step(StepType.TAP, posTarget(i), mode = if (dbl) "double" else null, timeoutMs = 3000, retries = 0), ScreenIndex.get(i)?.label.orEmpty()) }
                                 "tap_coordinates" -> {
                                     val x = (d("xNorm") ?: 0.5).coerceIn(0.0, 1.0); val y = (d("yNorm") ?: 0.5).coerceIn(0.0, 1.0)
                                     val dbl = b("doubleTap")
@@ -893,6 +928,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                     val q = s("name"); desc = "Skill: $q"
                     val def = skills.find(q) ?: throw StepFailure("No saved skill matches \"$q\". Do it step by step, then save_skill.")
                     if (!def.isDefined) throw StepFailure("Skill \"${def.name}\" has no steps yet.")
+                    if (Regex("(?i)\\b(pay|payment|upi|transfer|recharge)\\b").containsMatchIn(def.name)) requirePayApproval()
                     val inputs = parseKv(s("inputs"))
                     val missing = InputTemplate.missing(def.steps, inputs)
                     if (missing.isNotEmpty()) throw StepFailure("Skill \"${def.name}\" needs: ${missing.joinToString()}. Ask the user, then pass them as inputs (name=value;name2=value2).")
@@ -1083,7 +1119,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
             Res(!note.contains("NOT confirmed"), note, desc)   // an unconfirmed action is reported as failed, so it can never be announced as done
         } catch (e: CancellationException) { throw e }
         catch (e: StepFailure) { Res(false, e.message ?: "Step failed", desc) }
-        catch (e: Exception) { Res(false, "${e.javaClass.simpleName}: ${e.message}", desc) }
+        catch (e: Throwable) { Res(false, "${e.javaClass.simpleName}: ${e.message}", desc) }
     }
 
     @Volatile private var lastScreenSig = ""
@@ -1121,7 +1157,8 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 val sparse = ScreenIndex.last.size < 6
                 val pkg = runCatching { drv?.currentPackage().orEmpty().lowercase() }.getOrDefault("")
                 val isWeb = ScreenIndex.hasWebView || pkg.contains("chrome") || pkg.contains("browser") || pkg.contains("firefox") || pkg.contains("brave") || pkg.contains("edge") || pkg.contains("opera") || pkg.contains("webview")
-                if (svc != null && drv != null && (sparse || forceShot || isWeb || unchangedStreak >= 2) && !hasLook) {
+                val pinScreen = drv != null && isPinScreen(drv)
+                if (svc != null && drv != null && (sparse || forceShot || isWeb || unchangedStreak >= 2) && !hasLook && !pinScreen) {
                     val (sw, sh) = runCatching { drv.screenSize() }.getOrDefault(1 to 1)
                     val bmp = runCatching { ScreenOcr.screenshot(svc) }.getOrNull()
                     if (sparse) {
@@ -1135,6 +1172,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                         screen += "(An annotated Set-of-Mark screenshot with #numbers and 0.0-1.0 edge rulers was attached automatically: inspect it before acting.)\n"
                     }
                 }
+                if (pinScreen) screen += "(PIN or password screen: no screenshot is taken or sent. Use the numbered list only.)\n"
                 if (unchangedStreak >= 2 && !localMode) {
                     screen += "(Screen unchanged twice in a row: change strategy, dismiss any popup/keyboard, scroll, or use the annotated screenshot.)\n"
                 }
@@ -1204,7 +1242,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
                 results += Triple(id, name, r); ran += name to args
             }
             app.overlay.setLiveMode(OverlayManager.ORB_LISTENING)
-            val screen = if (blocked) "screen_changed=unknown\n(ignored: not addressed to Vani)" else screenForCalls(ran, forceShot = results.any { !it.third.ok })
+            val screen = if (blocked) "screen_changed=unknown\n(ignored: not addressed to Vani)" else try { screenForCalls(ran, forceShot = results.any { !it.third.ok }) } catch (e: CancellationException) { throw e } catch (e: Throwable) { "screen_changed=unknown\n(the screen could not be read here)" }
             if (!active.value) return@withLock
             val msg = buildJsonObject {
                 putJsonObject("toolResponse") {
@@ -1292,6 +1330,7 @@ When you finish a task, say so in one short sentence. If the user says stop or g
     internal fun flushSpeech() {
         fastJob?.cancel(); fastDone = false
         val s = buf.toString().trim()
+        if (s.isNotEmpty() && lastKind == "you" && System.currentTimeMillis() - payAskedAt < 90_000L && PAY_YES.matches(s.trim())) payApprovedUntil = System.currentTimeMillis() + 60_000L
         if (s.isNotEmpty()) { if (lastKind == "you") lastUserText = s else if (lastKind == "vani" && s.endsWith("?")) askedAt = System.currentTimeMillis() }
         if (s.isNotEmpty() && lastKind.isNotEmpty()) { addEntry(lastKind, s); if (lastKind == "you") { trace.close(); trace.hint = s } }
         buf.setLength(0); lastKind = ""

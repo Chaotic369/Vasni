@@ -41,6 +41,8 @@ data class Step(
     val mode: String? = null,
     /** SCROLL: fraction of the scroll area to travel (0.1-0.95). PINCH: finger span as a fraction of the screen. */
     val amount: Float? = null,
+    /** Learned skills: the app that was in front right after this step worked. A replay that lands elsewhere stops here instead of carrying on. */
+    val pkgAfter: String? = null,
 )
 
 @Serializable
